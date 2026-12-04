@@ -341,7 +341,7 @@ clear_rpc_rule() {
 }
 
 restore_adb() {
-  [ -f "$(state_file adbd-tcp.json)" ] || return 0
+  [ -f "$(state_file adbd-tcp.json)" ] || [ -f "$STATE/runtime/adbd-root-owner-v3.json" ] || [ -f "$STATE/adbd-root-owner-v3.json" ] || return 0
   CLASSPATH="$MODDIR/lib/usblink-daemon.jar" /system/bin/app_process / --nice-name=usblink-restore io.usblink.mobile.Main restore-adb "$STATE" 8>&- 9>&-
 }
 

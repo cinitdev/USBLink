@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { UsbPlug24Regular, ShieldCheckmark24Regular, ArrowSync20Regular, ChevronRight20Regular, Info20Regular } from '@fluentui/react-icons';
 import { createStatusPolling } from './request-flow.mjs';
 
-export function HomeDebugControls({ client, disabled, busy, run, onUsbDebugging }) {
+export function HomeDebugControls({ client, disabled, busy, run, onUsbDebugging, children }) {
   const [observation, setObservation] = useState({ value: null, confirmed: false, checking: true, error: '' });
   const refresh = useRef(() => {});
   useEffect(() => {
@@ -67,6 +67,7 @@ export function HomeDebugControls({ client, disabled, busy, run, onUsbDebugging 
   return <>
     <div className="section-heading access-heading"><h2>调试与权限</h2><button className={'text-button ' + (observation.checking ? 'working' : '')} disabled={!!busy || observation.checking || !client.available} onClick={() => refresh.current()}><ArrowSync20Regular />{observation.checking ? '检测中' : '重新检测'}</button></div>
     <section className="group access-controls" aria-label="首页调试与权限">
+      {children}
       <div className="row"><span className="row-icon"><UsbPlug24Regular /></span><div className="row-content"><strong>USB 调试</strong><span className={value?.usbDebugging === true ? 'access-ok' : ''}>{usbLabel}{value?.usbDebugging === true ? ' · 系统开关已启用' : value?.usbDebugging === false ? ' · 请在开发者选项开启' : ''}</span></div><button className="row-link" aria-label="打开 USB 调试设置" disabled={disabled} onClick={() => run('open-debug-settings', {}, client.preview ? '预览不会打开系统设置。' : '')}>设置<ChevronRight20Regular /></button></div>
       <div className="row"><span className="row-icon"><ShieldCheckmark24Regular /></span><div className="row-content"><strong>Shell Root 权限</strong><span className={value?.shellUid === 0 ? 'access-ok' : ''}>{shellLabel}</span></div><span className={'badge ' + (value?.shellUid === 0 ? 'active' : '')}>{value?.shellUid === 0 ? '已授权' : Number.isSafeInteger(value?.shellUid) ? '未授权' : '待确认'}</span></div>
       {observation.error && <div className="access-problem"><p className="field-error" role="status">{observation.error}</p></div>}

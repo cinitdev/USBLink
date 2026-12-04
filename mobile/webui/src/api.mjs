@@ -1,5 +1,6 @@
 import { HISTORY_PAGE_SIZE, historyMatches } from './history-model.mjs';
-const ACTIONS = new Set(['status', 'environment', 'set-sharing', 'create-mesh', 'join-mesh', 'leave-mesh', 'pairing-code', 'open-debug-settings', 'set-relay', 'disconnect', 'history', 'clear-history']);
+import { adbdRootActions, validateAdbdRoot } from './adb-root-model.mjs';
+const ACTIONS = new Set(['computer-access', 'set-computer-access', 'edit-computer-access', 'set-sharing-limit', 'status', 'environment', 'get-adbd-root', 'set-adbd-root', 'set-sharing', 'create-mesh', 'join-mesh', 'leave-mesh', 'pairing-code', 'open-debug-settings', 'set-relay', 'disconnect', 'history', 'clear-history', 'connection-events', 'clear-events', 'diagnostics', 'export-diagnostics']);
 let counter = 0;
 
 export function makeCommand(action, payload = {}) {
@@ -32,7 +33,7 @@ function retireSpawn(scope, name) {
   };
 }
 
-export function callNative(action, payload = {}, scope = globalThis, timeoutMs = ['status', 'environment'].includes(action) ? 6000 : 30000) {
+export function callNative(action, payload = {}, scope = globalThis, timeoutMs = action === 'set-adbd-root' ? 65000 : ['status', 'environment'].includes(action) ? 6000 : 30000) {
   if (!hasBridge(scope)) return Promise.reject(new Error('请从 APatch／KernelSU 的模块 WebUI 打开；Magisk 请使用已获 Root 授权的 KsuWebUI。普通浏览器无法控制手机服务。'));
   return new Promise((resolve, reject) => {
     const command = makeCommand(action, payload);
@@ -100,18 +101,39 @@ export function validateEnvironment(value) {
 
 function previewStatus(usb = false) {
   return {
-    version: usb ? '0.3.36-preview' : '0.2.21-preview', device: { model: 'Redmi K40', name: 'Redmi K40', modelCode: 'M2012K11AC', androidVersion: '12', sdk: 31, root: true },
+    version: usb ? '0.3.39-preview' : '0.2.24-preview', device: { model: 'Redmi K40', name: 'Redmi K40', modelCode: 'M2012K11AC', androidVersion: '12', sdk: 31, root: true },
     sharing: { enabled: false, active: false, state: 'off', problem: '' },
     debug: { mode: usb ? 'usb-adb-experimental' : 'system-tcp', enabled: false, connectAddress: '' },
     appSession: { ready: false, problem: '' },
     mesh: { configured: false, running: false, paused: true, localIp: '', networkName: '', peers: [], problem: '' },
     sessions: [], settings: { relay: 'tcp://183.230.36.171:11010' }, features: { externalUsb: false },
     history: { entries: [], count: 0, epoch: 'preview', revision: 1, hasMore: false, limit: 200, problem: '' },
+    adbRoot: { state: 'off', active: false, owned: false, supported: true, provider: 'ksu', enabled: false, problem: '' },
   };
 }
 
-export function createClient({ preview = false, scope = globalThis, usbPreview = false, disconnectPreview = false, historyPreview = false, debugPreview = '', networkPreview = '' } = {}) {
+export function createClient({ preview = false, scope = globalThis, usbPreview = false, disconnectPreview = false, historyPreview = false, debugPreview = '', networkPreview = '', rootPreview = '' } = {}) {
   let demo = previewStatus(usbPreview);
+  if (preview && rootPreview === 'on') Object.assign(demo.adbRoot, { state: 'on', active: true, owned: true, enabled: true });
+  if (preview && rootPreview === 'external') Object.assign(demo.adbRoot, { state: 'external', active: true, provider: null });
+  if (preview && rootPreview === 'unsupported') Object.assign(demo.adbRoot, { state: 'unsupported', supported: false, provider: null, problem: '当前环境暂不支持 adbd Root。' });
+  if (preview && rootPreview === 'error') Object.assign(demo.adbRoot, { state: 'error', active: null, owned: true, enabled: true, problem: '尚未确认 adbd 权限切换，请关闭并恢复后检查。' });
+  let events = preview ? [
+    { id: 4, at: Date.now() - 120000, kind: 'connection', code: 'CONNECTED', peer: '10.126.126.2' },
+    { id: 3, at: Date.now() - 125000, kind: 'network', code: 'NETWORK_READY', peer: '' },
+    { id: 2, at: Date.now() - 128000, kind: 'sharing', code: 'SHARING_ENABLE_REQUESTED', peer: '' },
+    { id: 1, at: Date.now() - 130000, kind: 'service', code: 'SERVICE_STARTED', peer: '' },
+  ] : [];
+  let eventEpoch = 'preview-events', eventRevision = 1, diagnostic = null;
+  const healthPreview = preview && new URLSearchParams(scope.location?.search || '').get('health') === '1';
+  if (healthPreview) {
+    demo.sharing.enabled = true;demo.mesh.configured = true;demo.mesh.networkName = '我的设备网络';
+    demo.sessions = [{ id: 'preview-session', peer: '10.126.126.2', startedAt: Date.now() - 120000, bytes: 67108864, receivedBytes: 66060288, sentBytes: 1048576, elapsedMs: 120000 }];
+  }
+  demo.sharing.timing = { limitMinutes: 0, elapsedMs: 0, remainingMs: -1, startedAt: 0, deadlineAt: 0, expired: false };
+  demo.access = { enabled: false, available: true, pending: 1, revision: 1, problem: '' };
+  let computers = [{ seq: 1, identity: '0123456789abcdef'.repeat(4), name: '我的电脑', remark: '', decision: 'pending', peer: '10.126.126.2', seen: Date.now() }];
+  let sharingStarted = healthPreview ? Date.now() - 120000 : 0, shareDeadline = 0;
   const samples = [
     ['app', 'app', 'install-commit', 'abb_exec:package install-commit 128'],
     ['exec', 'app', 'install-write', 'exec:cmd package install-write -S 57006306 128 base.apk -'],
@@ -153,6 +175,8 @@ export function createClient({ preview = false, scope = globalThis, usbPreview =
   };
   if (preview && disconnectPreview) demo.lastDisconnect = { at: Date.now(), code: 'ADB_CLOSED', message: '手机系统 adbd 已结束调试连接', intentional: false, bytes: 67108864 };
   const syncPreview = () => {
+    if (demo.sharing.enabled && shareDeadline && Date.now() >= shareDeadline) { demo.sharing.enabled = false; demo.sharing.timing.expired = true; demo.sessions = []; }
+    Object.assign(demo.sharing.timing, { elapsedMs: sharingStarted ? Date.now() - sharingStarted : 0, remainingMs: shareDeadline && demo.sharing.enabled ? Math.max(0, shareDeadline - Date.now()) : -1, deadlineAt: shareDeadline, startedAt: sharingStarted });
     Object.assign(demo.mesh, { running: demo.sharing.enabled && demo.mesh.configured, paused: !demo.sharing.enabled,
       localIp: demo.sharing.enabled && demo.mesh.configured ? '10.126.126.1' : '', peers: [] });
     const active = demo.sharing.enabled && demo.mesh.running;
@@ -163,6 +187,12 @@ export function createClient({ preview = false, scope = globalThis, usbPreview =
     demo.mesh.statusDegraded = active && networkPreview === 'degraded';
     demo.mesh.problem = demo.mesh.statusDegraded ? '网络状态查询暂不可用；本机接口与路由正常，共享保持运行' : '';
     if (demo.mesh.statusDegraded) demo.mesh.running = false;
+    demo.observedAt = Date.now();demo.sampleMs = performance.now();demo.mesh.observedAt = Date.now();
+    demo.events = { epoch: eventEpoch, revision: eventRevision, count: events.length, problem: '' };
+    if (healthPreview && active) {
+      demo.mesh.peers = [{ name: '我的电脑', ip: '10.126.126.2', path: 'direct', latency: 12.6 }];
+      for (const session of demo.sessions) { session.elapsedMs = Date.now() - session.startedAt;session.receivedBytes += 2097152;session.sentBytes += 16384;session.bytes = session.receivedBytes + session.sentBytes; }
+    }
   };
   return {
     preview,
@@ -170,13 +200,46 @@ export function createClient({ preview = false, scope = globalThis, usbPreview =
     async request(action, payload = {}) {
       if (!preview) {
         const result = await callNative(action, payload, scope);
-        return action === 'environment' ? validateEnvironment(result) : result;
+        return action === 'environment' ? validateEnvironment(result) : action === 'get-adbd-root' ? validateAdbdRoot(result) : result;
       }
       makeCommand(action, payload);
       await new Promise(resolve => setTimeout(resolve, 250));
+      if (action === 'connection-events' || action === 'clear-events') {
+        if (action === 'clear-events') { events = []; eventEpoch += '-cleared'; eventRevision++; }
+        if (payload.before && payload.epoch !== eventEpoch) throw new Error('事件记录已更新');
+        const filter = payload.filter || 'all';
+        const matching = events.filter(row => (!payload.before || row.id < payload.before) && (filter === 'all' || row.kind === filter));
+        return structuredClone({ entries: matching.slice(0, 50), epoch: eventEpoch, revision: eventRevision, count: events.length, hasMore: matching.length > 50, problem: '', filter });
+      }
+      if (action === 'diagnostics') {
+        diagnostic = { generatedAt: Date.now(), version: '0.3.39-preview', sdk: 31, checks: [
+          { title: '模块服务', state: 'pass', detail: '预览：本地控制服务可响应' },
+          { title: 'USB 调试', state: 'pass', detail: '系统 USB 调试已开启' },
+          { title: 'ADB 身份认证', state: 'pass', detail: '系统 RSA 身份认证已启用' },
+          { title: 'SELinux', state: 'pass', detail: 'Enforcing' },
+          { title: 'adbd 进程', state: 'pass', detail: '已确认运行身份 · UID 2000' },
+          { title: '设备网络', state: networkPreview === 'degraded' ? 'unknown' : 'pass', detail: networkPreview === 'degraded' ? '网络观察暂时不可用，不能确认远端路径' : demo.sharing.enabled ? '设备网络已就绪' : '共享已关闭，网络暂停属于正常状态' },
+          { title: '当前会话', state: 'info', detail: `${demo.sessions.length} 个传输会话；是否已获 RSA 授权需在电脑 ADB 中确认` },
+        ], events: events.slice(0, 20).map(({ at, code, peer }) => ({ at, code, peer: peer ? '电脑 1' : '' })), note: '示例报告，不包含真实设备数据。生产报告不含配对码、密钥、序列号、网络地址及命令内容。' };
+        return structuredClone(diagnostic);
+      }
+      if (action === 'export-diagnostics') throw new Error('预览不会写入手机下载目录；可使用复制报告查看示例。');
       if (action === 'environment') return { usbDebugging: debugPreview === 'off' ? false : debugPreview === 'unknown' ? null : true, shellUid: 0 };
+      if (action === 'get-adbd-root') return structuredClone(demo.adbRoot);
+      if (action === 'set-adbd-root') {
+        if (typeof payload.enabled !== 'boolean') throw new Error('adbd Root 开关值无效');
+        const actions = adbdRootActions(demo.adbRoot, { fresh: true });
+        if (payload.enabled ? !actions.enable : !actions.disable) throw new Error('当前 adbd 权限不由本模块管理或不支持切换');
+        Object.assign(demo.adbRoot, { state: payload.enabled ? 'on' : 'off', active: payload.enabled, owned: payload.enabled, enabled: payload.enabled, problem: '' });
+        demo.sessions = [];
+      }
+      if (action === 'computer-access') { const rows = computers.filter(row => row.seq > (payload.after || 0) && (row.name + row.remark + row.peer).includes(payload.query || '')); return structuredClone({ ...demo.access, entries: rows.slice(0, 50), hasMore: rows.length > 50 }); }
+      if (action === 'set-computer-access') { demo.access.enabled = payload.enabled; demo.access.revision++; if (payload.enabled) demo.sessions = []; }
+      if (action === 'edit-computer-access') { const row = computers.find(row => row.identity === payload.identity); if (row) Object.assign(row, { decision: payload.decision, remark: payload.remark }); demo.access.pending = computers.filter(row => row.decision === 'pending').length; demo.access.revision++; if (demo.access.enabled && payload.decision !== 'allowed') demo.sessions = []; }
+      if (action === 'set-sharing-limit') { if (!Number.isInteger(payload.minutes) || payload.minutes < 0 || payload.minutes > 10080) throw new Error('共享时长无效'); demo.sharing.timing.limitMinutes = payload.minutes; shareDeadline = demo.sharing.enabled && payload.minutes ? Date.now() + payload.minutes * 60000 : 0; }
       if (action === 'set-sharing') {
         if (payload.enabled && ['off', 'unknown'].includes(debugPreview)) throw new Error('请先确认 USB 调试已开启');
+        if (payload.enabled && !demo.sharing.enabled) { sharingStarted = Date.now(); shareDeadline = demo.sharing.timing.limitMinutes ? Date.now() + demo.sharing.timing.limitMinutes * 60000 : 0; demo.sharing.timing.expired = false; }
         demo.sharing.enabled = payload.enabled === true;
         if (!demo.sharing.enabled) demo.sessions = [];
       }

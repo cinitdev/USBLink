@@ -33,7 +33,7 @@ if (-not $SkipTests) {
   Invoke-Checked 'node' @((Join-Path $MobileRoot 'tests/root-managers.mjs'))
   Invoke-Checked 'node' @((Join-Path $MobileRoot 'tests/state-organize.mjs'))
   Invoke-Checked 'node' @((Join-Path $MobileRoot 'tests/script-lifecycle.mjs'))
-  $HostSources = @($Sources | Where-Object { [IO.Path]::GetFileName($_) -notin @('Main.java', 'AndroidPlatform.java', 'AndroidHistoryDatabase.java') })
+  $HostSources = @($Sources | Where-Object { [IO.Path]::GetFileName($_) -notin @('Main.java', 'AndroidPlatform.java', 'AndroidAdbdRootAccess.java', 'AndroidHistoryDatabase.java') })
   $TestLibraries = & (Join-Path $PSScriptRoot 'history-test-libs.ps1')
   $TestClasspath = $TestClasses + [IO.Path]::PathSeparator + $TestLibraries
   $Tests = @(Get-ChildItem (Join-Path $MobileRoot 'daemon/test') -Recurse -Filter '*.java' | ForEach-Object { $_.FullName })
@@ -47,6 +47,10 @@ if (-not $SkipTests) {
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.TcpAdbTestMain')
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.SharingStartupTestMain')
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.UsbDebuggingTestMain')
+  Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.AdbdRootTestMain')
+  Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.AdbdRootControllerTestMain')
+  Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.ConnectionHealthTestMain')
+  Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.SharingAccessTestMain')
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.AdbHistoryTestMain')
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.HistorySqlTestMain')
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.StateLayoutTestMain')
@@ -72,6 +76,14 @@ if ($UsbAdb) {
 }
 New-Item -ItemType Directory (Join-Path $Staging 'lib') -Force | Out-Null
 Copy-Item $DexJar (Join-Path $Staging 'lib/usblink-daemon.jar')
+$NativeRoot = Join-Path $MobileRoot 'build/adb-root-native-v3'
+& (Join-Path $PSScriptRoot 'build-adb-root.ps1') -AndroidSdk $AndroidSdk -Output $NativeRoot
+if ($LASTEXITCODE -ne 0) { throw 'Native adbd Root adapter build failed.' }
+Copy-Item (Join-Path $NativeRoot 'adbd-root-bridge'), (Join-Path $NativeRoot 'adbd-wrapper') (Join-Path $Staging 'bin')
+Copy-Item (Join-Path $NativeRoot 'libusblink-adbd.so') (Join-Path $Staging 'lib')
+New-Item -ItemType Directory (Join-Path $Staging 'sources/adb-root') -Force | Out-Null
+Copy-Item (Join-Path $MobileRoot 'native/adb-root/*') (Join-Path $Staging 'sources/adb-root')
+Copy-Item (Join-Path $PSScriptRoot 'build-adb-root.ps1') (Join-Path $Staging 'sources/adb-root/build-adb-root.ps1')
 $Manifest = Get-Content (Join-Path $MobileRoot 'vendor/easytier/manifest.json') -Raw | ConvertFrom-Json
 foreach ($Asset in $Manifest.files) {
   $File = Join-Path $MobileRoot ('vendor/easytier/bin/' + $Asset.name)
@@ -80,6 +92,8 @@ foreach ($Asset in $Manifest.files) {
   Copy-Item $File (Join-Path $Staging ('bin/' + $Asset.name))
 }
 New-Item -ItemType Directory (Join-Path $Staging 'licenses') -Force | Out-Null
+Copy-Item (Join-Path $MobileRoot 'native/adb-root/COPYING') (Join-Path $Staging 'licenses/adbd-root-GPL-3.0.txt')
+Copy-Item (Join-Path $MobileRoot 'native/adb-root/NOTICE.md') (Join-Path $Staging 'licenses/adbd-root-NOTICE.md')
 Copy-Item (Join-Path $MobileRoot 'vendor/easytier/LICENSE*') (Join-Path $Staging 'licenses')
 Copy-Item (Join-Path $MobileRoot 'vendor/easytier/NOTICE.md') (Join-Path $Staging 'licenses/EasyTier-NOTICE.md')
 Copy-Item (Join-Path $MobileRoot 'vendor/easytier/manifest.json') (Join-Path $Staging 'licenses/EasyTier-manifest.json')

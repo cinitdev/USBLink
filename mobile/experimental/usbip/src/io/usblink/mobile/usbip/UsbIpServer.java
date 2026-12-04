@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.BooleanSupplier;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -62,6 +63,7 @@ public final class UsbIpServer implements Closeable {
         SHARING_ERROR("共享检查失败，会话已撤销；请查看共享状态",false),
         LISTENER_CHANGED("共享监听地址或端口发生变化，旧会话已撤销",false),
         USER_DISCONNECT("已在手机断开此会话",true),
+        ACCESS_REVOKED("电脑访问已撤销或共享已到期，请在手机查看访问与限时设置",true),
         ADB_ROOT_CHANGED("正在切换系统 adbd 权限，原会话已结束，请在电脑手动连接",true),
         SHARING_STOPPED("共享服务已停止",true);
         final String message;final boolean intentional;
@@ -74,6 +76,9 @@ public final class UsbIpServer implements Closeable {
     private final Consumer<Map<String,Object>> onDisconnect;
     private final Function<String,Consumer<byte[]>> observeUpload;
     private final OwnerObserver observeOwner;
+    private volatile Function<Socket,BooleanSupplier> admission=socket->()->true;
+    public void admission(Function<Socket,BooleanSupplier> gate){admission=gate;}
+    public void enforceAccess(){Session s=session;if(s!=null && !s.permitted.getAsBoolean())s.end(EndReason.ACCESS_REVOKED);}
     private final ScheduledExecutorService ownerChecks=Executors.newSingleThreadScheduledExecutor(r->{
         Thread t=new Thread(r,"usblink-usb-owner");t.setDaemon(true);return t;
     });
@@ -115,6 +120,12 @@ public final class UsbIpServer implements Closeable {
     public UsbIpServer(InetAddress bind, int port, Predicate<InetAddress> peer, AdbUsbDevice device,
                        Backend backend, Consumer<String> log, Consumer<Map<String,Object>> onDisconnect,
                        Function<String,Consumer<byte[]>> observeUpload, OwnerObserver observeOwner) throws IOException {
+        this(bind,port,peer,device,backend,log,onDisconnect,observeUpload,observeOwner,socket->()->true);
+    }
+    public UsbIpServer(InetAddress bind,int port,Predicate<InetAddress> peer,AdbUsbDevice device,
+                       Backend backend,Consumer<String> log,Consumer<Map<String,Object>> onDisconnect,
+                       Function<String,Consumer<byte[]>> observeUpload,OwnerObserver observeOwner,Function<Socket,BooleanSupplier> admission)throws IOException {
+        this.admission=admission;
         this.device=device; this.backend=backend; this.allowedPeer=peer; this.log=log;this.onDisconnect=onDisconnect;this.observeUpload=observeUpload;
         this.observeOwner=observeOwner;
         try {
@@ -136,7 +147,9 @@ public final class UsbIpServer implements Closeable {
     public List<Map<String,Object>> sessions(){
         Session s=session;if(s==null || s.client.isClosed())return Collections.emptyList();
         Map<String,Object> value=new LinkedHashMap<>();value.put("id",s.id);value.put("peer",s.client.getInetAddress().getHostAddress());
-        value.put("kind","usb-adb");value.put("startedAt",s.startedAt);value.put("bytes",s.bytes.get());return Collections.singletonList(value);
+        value.put("kind","usb-adb");value.put("startedAt",s.startedAt);value.put("bytes",s.bytes.get());
+        value.put("receivedBytes",s.received.get());value.put("sentBytes",s.sent.get());
+        value.put("elapsedMs",(System.nanoTime()-s.startedNanos)/1_000_000);return Collections.singletonList(value);
     }
     public void disconnect(String id)throws IOException {
         Session s=session;if(s==null || !s.id.equals(id))throw new IOException("该连接已经结束，请刷新列表");
@@ -196,19 +209,24 @@ public final class UsbIpServer implements Closeable {
             byte[] expected=new byte[32];byte[] name=AdbUsbDevice.BUS_ID.getBytes(StandardCharsets.US_ASCII);
             System.arraycopy(name,0,expected,0,name.length);
             if(!Arrays.equals(bus,expected)){reply(out,3,1);return;}
+            BooleanSupplier permitted=admission.apply(socket);
+            if(!permitted.getAsBoolean()){reply(out,3,1);return;}
             if(imported.get())awaitOldSession();
             if(!(owns=acquireImport())){reply(out,3,1);return;}
             Owner desktop=owner(socket);
             if(desktop!=null && desktop.phase!=1)throw new IOException("desktop cleanup pending");
             device.reset();
             try(Socket target=backend.connect()) {
+                if(!permitted.getAsBoolean())throw new IOException("access revoked");
                 synchronized(clients){if(closed)throw new IOException("sharing stopped");targets.add(target);}
                 try {
                 target.setTcpNoDelay(true);target.setSoTimeout(0);
                 if(firstImportNanos<0)firstImportNanos=System.nanoTime();
                 reply(out,3,0);out.write(device.record());socket.setSoTimeout(0);
                 log.accept("import accepted");
-                Session s=new Session(socket,target,in,out,desktop);owned=s;session=s;if(closed)s.end(closeReason);
+                Session s=new Session(socket,target,in,out,desktop,permitted);owned=s;session=s;
+                if(closed)s.end(closeReason);
+                enforceAccess();
                 // Even if the first observation failed, a later authenticated
                 // observation can prove this exact old connection is gone.
                 ScheduledFuture<?> watch=closed?null:
@@ -241,10 +259,13 @@ public final class UsbIpServer implements Closeable {
 
     private final class Session {
         final Owner owner;
+        final BooleanSupplier permitted;
         final CountDownLatch finished=new CountDownLatch(1);
         final String id=UUID.randomUUID().toString();
         final long startedAt=System.currentTimeMillis();
+        final long startedNanos=System.nanoTime();
         final AtomicLong bytes=new AtomicLong();
+        final AtomicLong received=new AtomicLong(),sent=new AtomicLong();
         private final Socket client,target;
         private final DataInputStream input;
         private final DataOutputStream output;
@@ -256,9 +277,10 @@ public final class UsbIpServer implements Closeable {
         private volatile boolean stopped;
         private final AtomicReference<EndReason> reason=new AtomicReference<>();
         private volatile Consumer<byte[]> uploadObserver;
-        Session(Socket client,Socket target,DataInputStream input,DataOutputStream output,Owner owner) {
+        Session(Socket client,Socket target,DataInputStream input,DataOutputStream output,Owner owner,BooleanSupplier permitted) {
             this.client=client;this.target=target;this.input=input;this.output=output;
             this.owner=owner;
+            this.permitted=permitted;
             try{uploadObserver=observeUpload.apply(client.getInetAddress().getHostAddress());}catch(RuntimeException ignored){uploadObserver=null;}
         }
         void run()throws IOException {
@@ -267,6 +289,7 @@ public final class UsbIpServer implements Closeable {
             try {
                 while(true) {
                     byte[] header=new byte[48];input.readFully(header);
+                    if(!permitted.getAsBoolean()){end(EndReason.ACCESS_REVOKED);return;}
                     ByteBuffer b=ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN);
                     int command=b.getInt(),seq=b.getInt(),id=b.getInt(),direction=b.getInt(),ep=b.getInt();
                     if(id!=AdbUsbDevice.DEVICE_ID || (direction!=0 && direction!=1))throw new ProtocolException("invalid request identity");
@@ -311,7 +334,8 @@ public final class UsbIpServer implements Closeable {
                 EndReason ended=reason.get();if(ended==null)ended=EndReason.CLIENT_IO;
                 Map<String,Object> event=new LinkedHashMap<>();event.put("at",System.currentTimeMillis());
                 event.put("code",ended.name());event.put("message",ended.message);event.put("intentional",ended.intentional);event.put("bytes",bytes.get());
-                onDisconnect.accept(Collections.unmodifiableMap(event));
+                event.put("peer",client.getInetAddress().getHostAddress());
+                try{onDisconnect.accept(Collections.unmodifiableMap(event));}catch(RuntimeException ignored){}
             }
         }
         void end(EndReason why){reason.compareAndSet(null,why);stopped=true;quietClose(client);quietClose(target);}
@@ -336,7 +360,7 @@ public final class UsbIpServer implements Closeable {
                     // Observe OPEN before forwarding: a fast adbd reply must not
                     // arrive before its request exists in the history correlator.
                     try{if(uploadObserver!=null)uploadObserver.accept(write.data);}catch(RuntimeException ignored){uploadObserver=null;}
-                    target.getOutputStream().write(write.data);bytes.addAndGet(write.data.length);
+                    target.getOutputStream().write(write.data);bytes.addAndGet(write.data.length);received.addAndGet(write.data.length);
                     synchronized(this) {
                         outgoing.remove(write.request.seq);outgoingBytes-=write.data.length;
                         complete(write.request,0,new byte[0],write.data.length);
@@ -389,7 +413,7 @@ public final class UsbIpServer implements Closeable {
         private synchronized void complete(Request r,int status,byte[] data,int length)throws IOException {
             ByteBuffer b=ByteBuffer.allocate(48).order(ByteOrder.BIG_ENDIAN);
             b.putInt(3).putInt(r.seq).putInt(0).putInt(0).putInt(0).putInt(status).putInt(length).putInt(0).putInt(0).putInt(0);
-            try{output.write(b.array());if(r.direction==1){output.write(data);bytes.addAndGet(data.length);}}
+            try{output.write(b.array());if(r.direction==1){output.write(data);bytes.addAndGet(data.length);sent.addAndGet(data.length);}}
             catch(IOException e){reason.compareAndSet(null,EndReason.CLIENT_IO);throw e;}
         }
     }

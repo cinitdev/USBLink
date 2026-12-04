@@ -46,6 +46,7 @@ public final class MeshManager implements MeshNetwork {
     private String unavailableReason="network_unavailable";
     private List<Object> peers=Collections.emptyList();
     private long retryAt,startedAt;
+    private long observedAt;
     private int delaySeconds=2;
     public MeshManager(Path stateDir,Path moduleDir) throws IOException {
         this(stateDir,moduleDir,MeshManager::runCommand);
@@ -79,7 +80,7 @@ public final class MeshManager implements MeshNetwork {
     @Override public synchronized Map<String,Object> status() {
         return Json.map("configured",profile!=null,"running",ip!=null && relayConnected,"paused",!enabled,"localIp",ip,
             "networkName",profile==null?null:profile.name,"relay",relay(),"peers",new ArrayList<>(peers),
-            "problem",problem,"statusDegraded",statusDegraded,"unavailableReason",ip==null?unavailableReason:null);
+            "problem",problem,"statusDegraded",statusDegraded,"observedAt",observedAt,"unavailableReason",ip==null?unavailableReason:null);
     }
     @Override public synchronized String create() throws IOException {replace(MeshProfile.create());return profile.encode();}
     @Override public synchronized void join(String code) throws IOException {replace(MeshProfile.decode(code));}
@@ -154,7 +155,7 @@ public final class MeshManager implements MeshNetwork {
                     continue;
                 }
                 if(name.toLowerCase(java.util.Locale.ROOT).startsWith("publicserver")) {handshake=true;continue;}
-                if(validIpv4(address))fresh.add(Json.map("name",name,"ip",address,"latency",string(item,"lat_ms")));
+                if(validIpv4(address))fresh.add(Json.map("name",name,"ip",address,"latency",latency(string(item,"lat_ms")),"path",path(cost)));
             }
             observed=candidate!=null;
         }catch(IOException|IllegalArgumentException e) {
@@ -188,6 +189,7 @@ public final class MeshManager implements MeshNetwork {
             }
         }catch(IOException e){unavailable("network_interface_lost","无法读取设备网络接口，共享已暂停");return;}
         ip=address;interfaceIndex=link.index;statusDegraded=!observed;
+        if(observed)observedAt=System.currentTimeMillis();
         peers=observed?fresh:Collections.emptyList();relayConnected=observed && handshake;
         problem=!observed?"网络状态查询暂不可用；本机接口与路由正常，共享保持运行":
             handshake?null:now-startedAt>20000?"公共中继尚未连接，请检查网络或更换中继":"正在连接公共中继";
@@ -318,6 +320,12 @@ public final class MeshManager implements MeshNetwork {
     }
     private static long ipv4Number(String address) {long n=0;for(String part:address.split("\\."))n=(n<<8)|Integer.parseInt(part);return n;}
     private static String string(Map<String,Object> map,String name) {Object v=map.get(name);return v==null?"":String.valueOf(v);}
+    static String path(String cost){
+        if("p2p".equalsIgnoreCase(cost))return "direct";
+        if(cost!=null && (cost.equalsIgnoreCase("relay") || cost.matches("(?i)relay\\([0-9]+\\)")))return "relay";
+        return "unknown";
+    }
+    static Double latency(String value){try{double n=Double.parseDouble(value);return Double.isFinite(n)&&n>=0?n:null;}catch(Exception e){return null;}}
     private static void privateMode(Path path,boolean directory) throws IOException {
         try {Files.setPosixFilePermissions(path,PosixFilePermissions.fromString(directory?"rwx------":"rw-------"));}
         catch(UnsupportedOperationException e) {if(File.separatorChar!='/')return;throw new IOException("无法保护网络配置权限");}

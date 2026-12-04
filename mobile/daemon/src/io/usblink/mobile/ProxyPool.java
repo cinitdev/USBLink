@@ -31,6 +31,11 @@ public final class ProxyPool implements SharingTransport {
         new SynchronousQueue<>(), runnable -> { Thread t = new Thread(runnable, "usblink-transfer"); t.setDaemon(true); return t; });
     private String lastProblem;
     private boolean closed;
+    private volatile java.util.function.Function<Socket,java.util.function.BooleanSupplier> admission=socket->()->true;
+    public void admission(java.util.function.Function<Socket,java.util.function.BooleanSupplier> gate){admission=gate;}
+    public synchronized void enforceAccess(){for(Session s:new ArrayList<>(sessions.values()))if(!s.permitted.getAsBoolean())s.close();}
+    private volatile java.util.function.Consumer<Map<String,Object>> events=event->{};
+    public void events(java.util.function.Consumer<Map<String,Object>> listener){events=listener;}
 
     public synchronized void configure(String kind, String bindIp, int bindPort, int targetPort) throws IOException {
         if (closed) throw new IOException("转发服务已关闭");
@@ -70,7 +75,7 @@ public final class ProxyPool implements SharingTransport {
     public synchronized List<Map<String,Object>> snapshot() {
         List<Map<String,Object>> out = new ArrayList<>();
         for (Session s : sessions.values()) out.add(Json.map("id",s.id,"peer",s.client.getInetAddress().getHostAddress(),
-            "kind",s.kind,"startedAt",s.startedAt,"bytes",s.bytes.get()));
+            "kind",s.kind,"startedAt",s.startedAt,"bytes",s.bytes.get(),"receivedBytes",s.received.get(),"sentBytes",s.sent.get(),"elapsedMs",(System.nanoTime()-s.startedNanos)/1_000_000));
         return out;
     }
     private void accept(Listener listener) {
@@ -101,10 +106,13 @@ public final class ProxyPool implements SharingTransport {
     }
     private void connect(Session session, int targetPort) {
         try {
+            session.permitted=admission.apply(session.client);
+            if(!session.permitted.getAsBoolean()){session.close();return;}
             // The target socket is registered before connect so disabling sharing cancels in-flight connects too.
             session.target.connect(new InetSocketAddress("127.0.0.1", targetPort), 3000);
             session.target.setTcpNoDelay(true);
-            synchronized (this) { if (!sessions.containsKey(session.id)) { session.close(); return; } }
+            synchronized (this) { if (!sessions.containsKey(session.id) || !session.permitted.getAsBoolean()) { session.close(); return; } }
+            events.accept(Json.map("code","CONNECTED","peer",session.client.getInetAddress().getHostAddress()));
             workers.execute(() -> pump(session, session.client, session.target));
             workers.execute(() -> pump(session, session.target, session.client));
         } catch (IOException | RuntimeException e) { session.close(); }
@@ -114,11 +122,13 @@ public final class ProxyPool implements SharingTransport {
             InputStream input = from.getInputStream(); OutputStream output = to.getOutputStream();
             byte[] buffer = new byte[65536]; int count;
             while ((count = input.read(buffer)) != -1) {
+                if(!session.permitted.getAsBoolean()){session.close();return;}
                 if(session.observer!=null) {
                     if(from==session.client)session.observer.accept(buffer,0,count);
                     else session.observer.returned(buffer,0,count);
                 }
                 output.write(buffer, 0, count); session.bytes.addAndGet(count);
+                (from==session.client?session.received:session.sent).addAndGet(count);
             }
             // Preserve the response after a peer half-closes its sending side (including large transfers).
             to.shutdownOutput();
@@ -135,8 +145,10 @@ public final class ProxyPool implements SharingTransport {
         final String id = UUID.randomUUID().toString(); final String kind;
         final Socket client,target = new Socket(); final long startedAt=System.currentTimeMillis();
         final AtomicInteger finished=new AtomicInteger(); final AtomicLong bytes=new AtomicLong();
+        final AtomicLong received=new AtomicLong(),sent=new AtomicLong();final long startedNanos=System.nanoTime();
         final AdbCommandObserver observer;
+        volatile java.util.function.BooleanSupplier permitted=()->false;
         Session(String kind,Socket client) { this.kind=kind;this.client=client;observer=history==null?null:history.parser(client.getInetAddress().getHostAddress()); }
-        void close() { synchronized(ProxyPool.this) { closeQuietly(client); closeQuietly(target); sessions.remove(id); } if(observer!=null)observer.close(); }
+        void close() { synchronized(ProxyPool.this) { closeQuietly(client); closeQuietly(target); if(sessions.remove(id)!=null)events.accept(Json.map("code","TRANSPORT_CLOSED","peer",client.getInetAddress().getHostAddress())); } if(observer!=null)observer.close(); }
     }
 }

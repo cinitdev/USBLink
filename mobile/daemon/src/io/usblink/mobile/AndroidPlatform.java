@@ -15,11 +15,22 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 final class AndroidPlatform implements Platform {
+    public long elapsedMillis(){return android.os.SystemClock.elapsedRealtime();}
+    private String scheduleBoot;
+    public synchronized String bootIdentity(){
+        if(scheduleBoot==null)try{scheduleBoot=new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("/proc/sys/kernel/random/boot_id")),java.nio.charset.StandardCharsets.US_ASCII).trim();}catch(IOException e){scheduleBoot="";}
+        return scheduleBoot;
+    }
     private final TcpAdb tcp;
     private final String serial;
     private final DeviceNames names;
     private final SharingStartup startup;
+    private final AdbdRoot adbRoot;
     AndroidPlatform(Path state) {
+        this(state,Paths.get("/data/adb/modules/usblink-mobile"));
+    }
+    AndroidPlatform(Path state,Path module) {
+        adbRoot=new AdbdRoot(state,new AndroidAdbdRootAccess(module));
         String id="";
         if(TransportFactory.USB)try{id=command("/system/bin/getprop","ro.serialno").trim();}catch(IOException ignored){}
         serial=id;
@@ -40,8 +51,8 @@ final class AndroidPlatform implements Platform {
         tcp=new TcpAdb(state,new TcpAdb.SystemAccess() {
             public String property(String name)throws IOException{return command("/system/bin/getprop",name).trim();}
             public void tcpProperty(String value)throws IOException{command("/system/bin/setprop","service.adb.tcp.port",value);}
-            public void restart()throws IOException{command("/system/bin/setprop","ctl.restart","adbd");}
-            public void stop()throws IOException{command("/system/bin/setprop","ctl.stop","adbd");}
+            public void restart()throws IOException{adbRoot.beforeSystemRestart();command("/system/bin/setprop","ctl.restart","adbd");adbRoot.afterSystemRestart();}
+            public void stop()throws IOException{adbRoot.beforeSystemStop();command("/system/bin/setprop","ctl.stop","adbd");adbRoot.afterSystemStop();}
             public boolean listening(int port)throws IOException{return !listenerInodes(port).isEmpty();}
             public boolean ownedListener(int port)throws IOException{return systemOwnsListener(port);}
             public void protect()throws IOException{try{firewall.install();}catch(IOException e){throw new IOException("无法建立 IPv4 / IPv6 调试端口防护，已取消共享");}}
@@ -66,18 +77,35 @@ final class AndroidPlatform implements Platform {
     public String sharingStartupProblem()throws IOException{return startup.pending();}
     public int maintainTcpPort()throws IOException{return tcp.maintainPort();}
     public void stopTcp()throws IOException{tcp.restore();}
+    @Override public Map<String,Object> adbRoot(boolean refresh) { return refresh?adbRoot.status():adbRoot.cached(); }
+    @Override public void setAdbdRoot(boolean enabled)throws IOException {
+        try{adbRoot.set(enabled);}finally{tcp.observeRestart();}
+    }
+    @Override public void restoreAdbdRoot()throws IOException {adbRoot.restoreOwned();}
+    @Override public Map<String,Object> diagnostics() {
+        Boolean usb=null,authentication=null;String selinux=null;Object uid=null;
+        try{String value=command("/system/bin/toybox","timeout","3","/system/bin/settings","get","global","adb_enabled").trim();usb=value.equals("1")?Boolean.TRUE:value.equals("0")?Boolean.FALSE:null;}catch(IOException ignored){}
+        try{String value=command("/system/bin/getprop","ro.adb.secure").trim();authentication=value.equals("1")?Boolean.TRUE:value.equals("0")?Boolean.FALSE:null;}catch(IOException ignored){}
+        try{String value=new String(Files.readAllBytes(Paths.get("/sys/fs/selinux/enforce")),StandardCharsets.US_ASCII).trim();selinux=value.equals("1")?"enforcing":value.equals("0")?"permissive":null;}catch(IOException ignored){}
+        Map<String,Object> observed=adbRoot(true);Object value=observed.get("uid");
+        if(value instanceof Number && ((Number)value).intValue()>=0)uid=value;
+        return Json.map("usbDebugging",usb,"authentication",authentication,"selinux",selinux,"adbdUid",uid);
+    }
+    @Override public String exportDiagnostics(String text)throws IOException {
+        byte[] bytes=text.getBytes(StandardCharsets.UTF_8);if(bytes.length>65536)throw new IOException("报告过大，请复制内容");
+        try {
+            Path dir=Paths.get("/sdcard/Download");Files.createDirectories(dir);
+            Path output=Files.createTempFile(dir,"USBLink-diagnostics-",".txt");
+            try{Files.write(output,bytes);}catch(IOException e){Files.deleteIfExists(output);throw e;}
+            return output.toString();
+        }catch(IOException e){throw new IOException("无法保存到 Download，请使用复制报告");}
+    }
     // Confirm that the private TCP listener belongs to system adbd, regardless of
     // whether the ROM or another tool supplies its privileges. Never change them.
     private static boolean isSystemAdbd(Path process)throws IOException {
         String name=new String(Files.readAllBytes(process.resolve("comm")),StandardCharsets.UTF_8).trim();
-        if(!name.equals("adbd") && !name.equals("adbd_real"))return false;
-        boolean executable=false;
-        for(String path:new String[]{"/apex/com.android.adbd/bin/adbd","/system/bin/adbd","/apex/com.android.adbd/bin/adbd_real","/system/bin/adbd_real"}) {
-            // Inspect in the process's namespace, not the module manager's isolated view.
-            Path candidate=process.resolve("root"+path);
-            try{if(Files.isSameFile(process.resolve("exe"),candidate)){executable=true;break;}}catch(IOException ignored){}
-        }
-        if(!executable)return false;
+        if(!name.equals("adbd") && !name.equals("adbd_real") && !name.equals("usblink_adbd_re"))return false;
+        if(!AndroidAdbdRootAccess.systemExecutable(process))return false;
         String context=new String(Files.readAllBytes(process.resolve("attr/current")),StandardCharsets.UTF_8).trim();
         String status=new String(Files.readAllBytes(process.resolve("status")),StandardCharsets.UTF_8);
         String stat=new String(Files.readAllBytes(process.resolve("stat")),StandardCharsets.US_ASCII);

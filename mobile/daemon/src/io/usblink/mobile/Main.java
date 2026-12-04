@@ -45,15 +45,31 @@ public final class Main {
         Files.createDirectories(state);state=state.toRealPath();Os.chmod(state.toString(),0700);
         try(FileChannel lockFile=FileChannel.open(state.resolve("daemon.lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE)) {
             FileLock lock=lockFile.tryLock();if(lock==null)throw new IOException("控制服务已经运行");
-            Platform platform=new AndroidPlatform(state);
+            Platform platform=new AndroidPlatform(state,module);
             try(LocalServerSocket server=new LocalServerSocket(SOCKET);
                 StatusSnapshot snapshot=new StatusSnapshot(state,Process.myPid(),selfStartTicks(),
                     new String(Files.readAllBytes(Paths.get("/proc/sys/kernel/random/boot_id")),StandardCharsets.US_ASCII).trim(),
                     ()->android.os.SystemClock.elapsedRealtime()/1000);
                 AdbHistory history=new AdbHistory(state,AndroidHistoryDatabase::new);
+                ConnectionEvents events=new ConnectionEvents(state,AndroidHistoryDatabase::new);
+                ComputerAccess access=new ComputerAccess(state,AndroidHistoryDatabase::new);
                 Controller controller=new Controller(platform,new MeshManager(state,module,Json.string(platform.device(),"name")),new SharingStore(state,TransportFactory.USB?3:2),TransportFactory.create(platform,history),version)) {
+                controller.events(events);
+                controller.access(access);
+                ScheduledExecutorService deadlines=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"usblink-deadline");t.setDaemon(true);return t;});
+                class DeadlineGuard {
+                    ScheduledFuture<?> pending;
+                    synchronized void wake(){
+                        if(pending!=null)pending.cancel(false);
+                        long delay=controller.deadlineDelayMillis();
+                        // No extra wakeups while sharing is off or unlimited.
+                        if(delay==0 || deadlines.isShutdown())return;
+                        pending=deadlines.schedule(()->{try{controller.enforceDeadline();}finally{wake();}},Math.max(250,delay),TimeUnit.MILLISECONDS);
+                    }
+                }
+                DeadlineGuard guard=new DeadlineGuard();guard.wake();
                 ScheduledExecutorService scheduler=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"usblink-state");t.setDaemon(true);return t;});
-                Runtime.getRuntime().addShutdownHook(new Thread(()->{try{snapshot.close();}catch(IOException ignored){}controller.close();history.close();scheduler.shutdownNow();},"usblink-shutdown"));
+                Runtime.getRuntime().addShutdownHook(new Thread(()->{try{snapshot.close();}catch(IOException ignored){}controller.close();history.close();events.close();scheduler.shutdownNow();},"usblink-shutdown"));
                 // All scheduling and generation changes hold the controller lock. A mutation
                 // wakes observation immediately; an older queued task cannot create a second loop.
                 class Observer {
@@ -83,7 +99,9 @@ public final class Main {
                                 Map<String,Object> request=Json.object(Json.parse(readLine(socket.getInputStream(),MAX_REQUEST)));
                                 String action=Json.string(request,"action");
                                 Map<String,Object> input=Json.object(request.get("input"));
-                                if(action.equals("history")) {
+                                if(action.equals("connection-events") || action.equals("clear-events")) {
+                                    response=Json.map("ok",true,"data",action.equals("clear-events")?events.clear():events.page(input));
+                                } else if(action.equals("history")) {
                                     // Indexed local reads do not need the network/controller lock or a full status refresh.
                                     response=Json.map("ok",true,"data",history.page(input));
                                 } else synchronized(controller) {
@@ -92,14 +110,14 @@ public final class Main {
                                     try{response=Json.map("ok",true,"data",controller.handle(action,input));}
                                     finally{
                                         publish(snapshot,controller);
-                                        if(!Controller.readOnly(action))observer.wake();
+                                        if(!Controller.readOnly(action)){observer.wake();guard.wake();}
                                     }
                                 }
                             }catch(Exception e) {response=Json.map("ok",false,"error",safeError(e));}
                             writeLine(socket.getOutputStream(),Json.stringify(response));
                         }catch(IOException ignored) { /* A cancelled WebUI request must not kill the control service. */ }
                     }
-                }finally {scheduler.shutdownNow();}
+                }finally {scheduler.shutdownNow();deadlines.shutdownNow();}
             }finally {lock.release();}
         }
     }
@@ -128,11 +146,15 @@ public final class Main {
     }
     private static void restoreAdb(Path state)throws Exception {
         if(!state.toAbsolutePath().normalize().equals(Paths.get("/data/adb/usblink")))throw new IOException("恢复目录无效");
-        if(!Files.exists(StateLayout.file(state,"adbd-tcp.json")))return;
+        if(!Files.exists(StateLayout.file(state,"adbd-tcp.json")) && !Files.exists(StateLayout.runtimeFile(state,"adbd-root-owner-v3.json")))return;
         try(FileChannel file=FileChannel.open(state.resolve("daemon.lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE)) {
             FileLock lock=file.tryLock();if(lock==null)throw new IOException("控制服务尚未退出，暂不恢复调试配置");
             try{
-                new AndroidPlatform(state).stopTcp();
+                AndroidPlatform platform=new AndroidPlatform(state);
+                IOException failure=null;
+                try{platform.restoreAdbdRoot();}catch(IOException error){failure=error;}
+                try{platform.stopTcp();}catch(IOException error){if(failure==null)failure=error;}
+                if(failure!=null)throw failure;
             }finally{lock.release();}
         }
     }
@@ -145,7 +167,7 @@ public final class Main {
             try {socket.connect(new LocalSocketAddress(SOCKET,LocalSocketAddress.Namespace.ABSTRACT));}
             catch(IOException e) {throw new IOException("模块控制服务未运行，请在 Root 管理器的模块页点击操作启动；首次安装请按管理器提示重启");}
             if(socket.getPeerCredentials().getUid()!=0)throw new IOException("控制服务身份无效，已拒绝发送配对信息");
-            socket.setSoTimeout(25000);
+            socket.setSoTimeout(action.equals("set-adbd-root")?60000:25000);
             writeLine(socket.getOutputStream(),Json.stringify(Json.map("action",action,"input",input)));
             System.out.println(readLine(socket.getInputStream(),65536));
         }

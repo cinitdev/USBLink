@@ -65,6 +65,8 @@ final class TcpAdb {
     synchronized int maintainPort() throws IOException {
         return port(true);
     }
+    // A deliberate Root switch restarts adbd without changing the owned TCP property.
+    synchronized void observeRestart() { startDeadline=system.elapsed()+10_000; }
     private int port(boolean maintain) throws IOException {
         if(!Files.exists(journal))return 0;
         system.requireAuthorization();

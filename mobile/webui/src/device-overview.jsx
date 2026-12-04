@@ -1,9 +1,8 @@
 import React from 'react';
-import { Phone24Regular, Desktop24Regular, UsbPlug24Regular, ChevronRight20Regular } from '@fluentui/react-icons';
+import { Phone24Regular, UsbPlug24Regular, ChevronRight20Regular } from '@fluentui/react-icons';
 
 // The saved preference and verified runtime state intentionally remain separate.
 export function DeviceOverview({ device, sharing, stale, disabled, busy, busyMessage, usbMode, sessions, statusLabel, onConnections, onToggle, enableBlocked = '' }) {
-  const connectionLabel = stale ? '连接状态待同步' : sessions.length ? sessions.length + ' 个远程会话' : sharing.active ? '等待电脑连接' : sharing.state === 'error' ? '共享已暂停' : sharing.enabled ? '共享准备中' : '暂无远程连接';
   return <>
     <section className="device-overview" aria-label="本机设备概览">
       <div className="device-heading">
@@ -23,7 +22,6 @@ export function DeviceOverview({ device, sharing, stale, disabled, busy, busyMes
         <div className="row-content"><strong>{usbMode ? '共享这台手机' : '共享本机调试'}</strong><span>{busy === 'set-sharing' ? busyMessage : sharing.enabled ? '已保存开启偏好 · 运行状态见上方' : enableBlocked || '开启即联网，关闭保留配对码'}</span></div>
         <button className="switch" role="switch" aria-checked={!!sharing.enabled} aria-busy={busy === 'set-sharing'} aria-label={usbMode ? '共享这台手机' : '共享本机调试'} disabled={disabled || (!sharing.enabled && !!enableBlocked)} onClick={onToggle}><span /></button>
       </div>
-      <button className="session-shortcut" onClick={onConnections}><span className="row-icon"><Desktop24Regular /></span><span className="row-content"><strong>远程连接</strong><span>{connectionLabel}</span></span><ChevronRight20Regular /></button>
     </section>
   </>;
 }

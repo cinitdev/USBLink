@@ -25,4 +25,5 @@ ui_print "安装后可点击操作启动；若管理器提示重启，请按提�
 ui_print "日常共享开关无需重启手机。"
 ui_print "首次使用请开启 USB 调试，在 WebUI 配置共享，无需插线。"
 ui_print "启停共享可能重启系统 adbd，短暂中断已有调试连接。"
-ui_print "已移除 adbd Root 运行模式；升级旧版后请重启手机使移除生效。"
+ui_print "adbd Root 默认关闭；可在 WebUI 显式开启，仅当前开机有效。"
+ui_print "权限切换会中断已有调试；外部 Root 不由本模块接管。"

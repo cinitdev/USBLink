@@ -20,4 +20,7 @@ public interface SharingTransport extends Closeable {
     default Map<String,Object> lastDisconnect(){return null;}
     default AdbHistory history(){return null;}
     default void presenceKey(byte[] key){}
+    default void events(java.util.function.Consumer<Map<String,Object>> listener){}
+    default void admission(java.util.function.Function<java.net.Socket,java.util.function.BooleanSupplier> gate){}
+    default void enforceAccess(){}
 }

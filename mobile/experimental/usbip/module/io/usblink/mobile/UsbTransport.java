@@ -17,6 +17,11 @@ final class UsbTransport implements SharingTransport {
     private boolean closed;
     private volatile Map<String,Object> lastDisconnect;
     private volatile byte[] ownerKey;
+    private volatile java.util.function.Function<Socket,java.util.function.BooleanSupplier> admission=socket->()->true;
+    public synchronized void admission(java.util.function.Function<Socket,java.util.function.BooleanSupplier> gate){admission=gate;if(server!=null)server.admission(gate);}
+    public synchronized void enforceAccess(){if(server!=null)server.enforceAccess();}
+    private volatile java.util.function.Consumer<Map<String,Object>> events=event->{};
+    public void events(java.util.function.Consumer<Map<String,Object>> listener){events=listener;}
     UsbTransport(Platform platform){this(platform,null);}
     UsbTransport(Platform platform,AdbHistory history){this.platform=platform;this.history=history;}
     public AdbHistory history(){return history;}
@@ -42,10 +47,12 @@ final class UsbTransport implements SharingTransport {
             try{socket.connect(new InetSocketAddress("127.0.0.1",target),3000);return socket;}
             catch(IOException e){socket.close();throw e;}
         },message->{},event->{
+            events.accept(event);
             if(!Boolean.TRUE.equals(event.get("intentional")))lastDisconnect=event;
             // Fixed reason codes and counts only: no pairing, command, path or ADB payload.
             System.out.println("USB 会话结束 "+Json.stringify(event));
         },peer->{
+            events.accept(Json.map("code","CONNECTED","peer",peer));
             if(history==null)return bytes->{};
             AdbCommandObserver parser=history.parser(peer);
             return new UsbIpServer.TrafficObserver() {
@@ -54,7 +61,7 @@ final class UsbTransport implements SharingTransport {
                 public void close(){parser.close();}
             };
         },
-            (peer,local,clientPort,serverPort)->DesktopOwner.query(peer,local,3241,ownerKey,clientPort,serverPort));
+            (peer,local,clientPort,serverPort)->DesktopOwner.query(peer,local,3241,ownerKey,clientPort,serverPort),admission);
         ip=bindIp;port=bindPort;targetPort=target;
     }
     public synchronized boolean active(String kind){return server!=null && server.active();}
@@ -72,6 +79,8 @@ final class UsbTransport implements SharingTransport {
         UsbIpServer.EndReason ended;
         switch(reason) {
             case "adb_root_changed":ended=UsbIpServer.EndReason.ADB_ROOT_CHANGED;break;
+            case "sharing_expired":ended=UsbIpServer.EndReason.ACCESS_REVOKED;break;
+            case "adbd_permission_change":ended=UsbIpServer.EndReason.ADB_ROOT_CHANGED;break;
             case "network_unavailable":ended=UsbIpServer.EndReason.NETWORK_UNAVAILABLE;break;
             case "network_process_exited":ended=UsbIpServer.EndReason.NETWORK_PROCESS_EXITED;break;
             case "network_interface_lost":ended=UsbIpServer.EndReason.NETWORK_INTERFACE_LOST;break;

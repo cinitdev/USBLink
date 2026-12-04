@@ -55,6 +55,7 @@ try {
       if (action === 'status' && holdStatus) { pendingStatus = callback; return; }
       const payload = JSON.parse(atob(command.split("'")[1]));
       queueMicrotask(() => reply(callback, action === 'environment' ? { usbDebugging: true, shellUid: 0 }
+        : action === 'get-adbd-root' ? state.adbRoot
         : action === 'history' ? historyReply(payload) : snapshot()));
     },
   };

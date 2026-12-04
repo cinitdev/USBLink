@@ -14,6 +14,7 @@ import java.util.Map;
 public final class SharingStore {
     private final Path file;
     private final int version;
+    private Map<String,Object> extra=Json.map();
     public SharingStore(Path directory) {this(directory,2);}
     public SharingStore(Path directory,int version) { file=StateLayout.file(directory,"sharing.json");this.version=version; }
     public boolean load() throws IOException {
@@ -25,17 +26,24 @@ public final class SharingStore {
             long saved=Json.integer(value,"version");
             if(saved>=1 && saved<version)return false;
             if (saved!=version || !(value.get("enabled") instanceof Boolean)) throw new IllegalArgumentException();
+            extra=new java.util.LinkedHashMap<>(value);extra.remove("version");extra.remove("enabled");
             return (Boolean)value.get("enabled");
         } catch (IllegalArgumentException e) { throw new IOException("共享设置损坏，请关闭共享以重置"); }
     }
     public void save(boolean enabled) throws IOException {
+        save(enabled,extra);
+    }
+    Map<String,Object> timing(){return new java.util.LinkedHashMap<>(extra);}
+    void save(boolean enabled,Map<String,Object> timing)throws IOException {
         Files.createDirectories(file.getParent());
         Path temp=file.resolveSibling("sharing.json.new");
-        byte[] bytes=Json.stringify(Json.map("version",version,"enabled",enabled)).getBytes(StandardCharsets.UTF_8);
+        Map<String,Object> value=new java.util.LinkedHashMap<>(timing);value.put("version",version);value.put("enabled",enabled);
+        byte[] bytes=Json.stringify(value).getBytes(StandardCharsets.UTF_8);
         try(FileChannel channel=FileChannel.open(temp,StandardOpenOption.CREATE,StandardOpenOption.TRUNCATE_EXISTING,StandardOpenOption.WRITE)) {
             ByteBuffer buffer=ByteBuffer.wrap(bytes); while(buffer.hasRemaining()) channel.write(buffer); channel.force(true);
         }
         try { Files.move(temp,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING); }
         catch(AtomicMoveNotSupportedException e) { Files.move(temp,file,StandardCopyOption.REPLACE_EXISTING); }
+        extra=new java.util.LinkedHashMap<>(timing);
     }
 }

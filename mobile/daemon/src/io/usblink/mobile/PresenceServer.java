@@ -27,6 +27,9 @@ final class PresenceServer implements Closeable {
     private volatile Listener current;
     private boolean closed;
     private volatile byte[] exportPayload;
+    interface Metadata {Map<String,Object> get(Socket socket)throws IOException;}
+    private volatile Metadata metadata;
+    void metadata(Metadata value){metadata=value;}
     synchronized void export(Map<String,Object> value){exportPayload=value==null?null:Json.stringify(value).getBytes(StandardCharsets.UTF_8);}
     private static final class Observation {
         final int phase;final long updated;
@@ -82,17 +85,18 @@ final class PresenceServer implements Closeable {
         try {
             socket.setSoTimeout(1500);DataInputStream in=new DataInputStream(new BufferedInputStream(socket.getInputStream()));
             byte[] magic=new byte[8],nonce=new byte[16],auth=new byte[32];
-            in.readFully(magic);boolean usb=Arrays.equals(magic,EXPORT_MAGIC);
-            if(!usb && !Arrays.equals(magic,MAGIC))return;
+            in.readFully(magic);boolean usb=Arrays.equals(magic,EXPORT_MAGIC),info=Arrays.equals(magic,"USBLINK8".getBytes(StandardCharsets.US_ASCII));
+            if(!usb && !info && !Arrays.equals(magic,MAGIC))return;
             in.readFully(nonce);in.readFully(auth);
-            if(!MessageDigest.isEqual(auth,tag(listener.key,usb?EXPORT_REQUEST:REQUEST,nonce,new byte[0])))return;
+            if(!MessageDigest.isEqual(auth,tag(listener.key,info?"USBLink sharing info request v1\0".getBytes(StandardCharsets.US_ASCII):usb?EXPORT_REQUEST:REQUEST,nonce,new byte[0])))return;
             Observation observation=listener.observation;
             if(current!=listener || now.getAsLong()-observation.updated>10_000)return;
             byte[] payload=usb?exportPayload:new byte[]{(byte)observation.phase};
+            if(info){Metadata source=metadata;if(source==null)return;payload=Json.stringify(source.get(socket)).getBytes(StandardCharsets.UTF_8);if(current!=listener || now.getAsLong()-listener.observation.updated>10000 || payload.length>2048)return;}
             if(usb && (observation.phase!=USB_READY || payload==null || payload.length>2048))return;
             DataOutputStream out=new DataOutputStream(socket.getOutputStream());
-            if(usb)out.writeInt(payload.length);
-            out.write(payload);out.write(tag(listener.key,usb?EXPORT_RESPONSE:RESPONSE,nonce,payload));out.flush();
+            if(usb || info)out.writeInt(payload.length);
+            out.write(payload);out.write(tag(listener.key,info?"USBLink sharing info response v1\0".getBytes(StandardCharsets.US_ASCII):usb?EXPORT_RESPONSE:RESPONSE,nonce,payload));out.flush();
         }catch(IOException ignored){ /* Never echo requests, network keys, or protocol errors. */ }
         finally{discard(socket);}
     }
