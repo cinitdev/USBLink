@@ -1,8 +1,14 @@
 # USBLink Mobile
 
+当前正式版本：**Windows 0.3.22 + Mobile USB 0.3.40**（2026-12-04），包含电脑访问批准／禁止／备注、限时共享及电脑实时已共享时长＋剩余倒计时。需两端更新以使用访问身份与计时；访问限制默认关闭。下载见 [GitHub 正式发布](https://github.com/cinitdev/USBLink/releases/tag/v0.3.22)，功能与真机验收边界见[使用和验证记录](docs/sharing-access-0.3.40-validation.md)。
+
+本次包含此前本地 0.3.39 新增的连接质量、连接事件 SQLite 和一键诊断／脱敏导出，见 [功能与验证记录](docs/connection-health-0.3.39-validation.md)。TCP 开发源码为 0.2.25，本次仅分发 USB ADB ZIP。
+
+本次包含 0.3.38 的 K40／APatch adbd Root 临时挂载 nosuid 修复，见 [修复记录](docs/adbd-root-0.3.38-validation.md)。保留 0.3.37 的首页 Root 控件：KSU 原生能力优先，APatch／Magisk 走独立适配，默认关闭、仅当前开机有效、外部 Root 不接管。切换会中断调试，电脑需手动重连。用户自行开启后已确认 K40／APatch 和 K70／KernelSU 的 adbd 与普通 adb shell 为 UID 0；关闭恢复及其他 ROM 未验收。原集成边界见 [0.3.37 验证记录](docs/adbd-root-0.3.37-validation.md)。
+
 0.3.36 修复 Android VPN 分流时模块反向检测电脑误走代理网卡。手机现在绑定旧 USB/IP 入站 socket 的本地 USBLink 地址后再做认证查询，让断流的旧会话可被正确核实和释放。需要与 Windows 0.3.21 一起更新；电脑手动连接时短暂在线探测失败会继续只读等待 6 秒。没有自动挂载或重复 attach。此前旧会话修复及保护规则见 [定向验证](../docs/network-session-0.3.20-validation.md)。
 
-当前正式版本 **USB 0.3.36 / TCP 0.2.21**：SQLite 最多保留 **200 条**、每页 **50 条**。仅记录实际 ADB 命令，过滤 track-app、sync 通道、JDWP 和文件探测。按同一电脑实际发送的命令和参数去重，忽略 shell／shell,v2 等协议包装，连续重复只保留第一条及返回，后台协议不打断连续性。已有 SQLite 数据库按新规则整理，旧 JSON 不读取、不导入。列表读取摘要，展开再查询详情。数据库为 `/data/adb/usblink/history/adb-history.db`；配对与共享偏好不变，本版断流会话修复需要电脑更新到 0.3.21。正式发布见 [GitHub v0.3.21](https://github.com/cinitdev/USBLink/releases/tag/v0.3.21)。
+保留 0.3.36 的 SQLite 历史策略：最多 **200 条**、每页 **50 条**。仅记录实际 ADB 命令，过滤 track-app、sync 通道、JDWP 和文件探测。按同一电脑实际发送的命令和参数去重，忽略 shell／shell,v2 等协议包装，连续重复只保留第一条及返回，后台协议不打断连续性。已有 SQLite 数据库按新规则整理，旧 JSON 不读取、不导入。列表读取摘要，展开再查询详情。数据库为 `/data/adb/usblink/history/adb-history.db`，配对与共享偏好保留。
 
 0.3.34 把守护进程的 stdout 与 stderr 分开：`logs/daemon.log` 只留模块自己的 JSON 错误，MIUI 等在打开 SQLite 时打印的框架堆栈改到 `logs/daemon.stderr.log`（另有 `daemon.previous.stderr.log`），两边都按 64 KiB 截断。状态里的模块版本改为读取 `module.prop`，不再写死。
 
@@ -12,9 +18,9 @@
 
 0.3.29 修复历史脱敏误判：普通 `usblink-` 文件名、路径和网络名正常记录，只隐藏 `USBLINK1-` 配对码及明确的凭据字段。旧记录已替换的原文不能恢复，修复对新记录生效。
 
-0.3.36 与 Windows **0.3.21** 一起正式发布。除本页开头的 SQLite 历史与断流修复外，保留共享期间 WebUI 切页优化、USB 调试检测和本地 WebUI Shell Root 检测；adbd Root 运行模式已删除。默认 TCP 开发源码为 0.2.21，本次仅分发 USB ADB ZIP。建议两端一起更新。验证边界见 [Windows 验证记录](../docs/network-session-0.3.21-validation.md) 和本页下方各模块记录。
+0.3.40 与 Windows **0.3.22** 配套发布，保留共享期间 WebUI 切页优化、USB 调试检测和本地 WebUI Shell Root 检测，重新提供独立 adbd Root 控件。首页 Root 位于调试分组首行，限时共享位于该分组之后；连接页管理电脑访问，历史仍独立成页。先批准当前电脑，再开启“仅允许批准的电脑”；旧电脑在限制开启时无法提供独立身份证明，需要更新。
 
-从旧版升级后请重启手机一次，让旧进程和临时挂载退出；配对、共享偏好和历史保留。旧 Root 配置文件不再读取。日常共享启停仍无需重启手机。下方版本条目是历史记录，不代表已移除功能仍可使用。
+从旧版升级后按管理器提示重启手机一次，让旧进程和临时挂载退出；配对、共享偏好和历史保留。旧 Root 配置文件不再读取，不会自动恢复 Root；已过期的限时共享也不会恢复。日常共享启停仍无需重启手机。下方带旧版本号的小节为历史记录，当前行为以上方说明和“当前发布”为准。
 
 面向 Android 12 及以上（API 31+）、ARM64 的 Root 手机模块，同一 ZIP 支持 Magisk、APatch 和 KernelSU。Magisk 用户通过独立 KsuWebUI 应用打开界面；APatch／KernelSU 可使用管理器内置 WebUI。作者：一只小柒夏。用户反馈骁龙和天玑设备均已测试可用；已记录的开发真机环境为 Redmi K40 + Android 12 + APatch，各 ROM／管理器组合仍以实测为准。后端为 DEX JAR + app_process，没有独立 USBLink APK。
 
@@ -26,10 +32,10 @@
 
 | 目录 | 内容 |
 | --- | --- |
-| `config/` | `mesh.json`（配对）、`sharing.json`（共享开关） |
+| `config/` | `mesh.json`（配对）、`sharing.json`（共享开关与时限）、`computer-access.db`（电脑访问名单）及 SQLite 配套文件 |
 | `history/` | `adb-history.db` 及 SQLite 的 `-wal`／`-shm`／`-journal` |
 | `runtime/` | `adbd-tcp.json`、`mesh.toml`、`mesh.route`、进程记录、状态快照、`stopping`、`supervisor.lock/pid` |
-| `logs/` | 当前／上一份日志与启动错误；守护进程的框架堆栈单独放在 `daemon.stderr.log` |
+| `logs/` | 当前／上一份日志、启动错误、独立连接事件 `connection-events.db` 及配套文件；框架堆栈单独放在 `daemon.stderr.log` |
 | `backups/` | 旧 JSON 归档（`legacy/`）、运行记录修复备份，保留不删 |
 
 启动时的整理**不是**启动条件：没有模块进程时才尝试，文件能搬就搬；搬不动就留在原处继续用，本次启动照常完成，也不会写 `startup.error`。旧位置和新位置都有同一文件且内容不同时，保留上一版实际使用的根目录文件为当前数据，把旧的归档到 `backups/legacy`；内容相同才删除旧副本。配对、共享偏好、历史和恢复记录不会被隐藏。SQLite 数据库与配套文件作为一组处理，打开前若发现分处两个目录会先合并。旧 JSON 历史只归档、不读取、不导入。
@@ -48,7 +54,7 @@
 
 ## 0.3.9：Magisk / APatch / KernelSU
 
-- 三种管理器安装同一个 ZIP，当前为 `USBLink-Mobile-0.3.36-usb-adb-arm64.zip`，无需按 Root 类型分别下载。Magisk 要求 20.4+；所有管理器均要求 Android 12+、ARM64。
+- 三种管理器安装同一个 ZIP，当前为 `USBLink-Mobile-0.3.40-usb-adb-arm64.zip`，无需按 Root 类型分别下载。Magisk 要求 20.4+；所有管理器均要求 Android 12+、ARM64。
 - **Magisk**：在 Magisk 模块页安装 ZIP，按管理器提示完成首次重启；自行安装 [KsuWebUI](https://github.com/KOWX712/KsuWebUIStandalone)，授予它 Root 权限，打开后选择 USBLink。Magisk 官方没有内置 WebUI，模块“操作”按钮用于启动／检查后台，随后在 KsuWebUI 打开界面。
 - **APatch / KernelSU**：安装 ZIP 后按管理器提示完成更新，在模块 WebUI 打开；也可使用已获 Root 授权的 KsuWebUI。
 - 后台使用对应管理器自带的 BusyBox，Magisk 新增 `/data/adb/magisk/busybox` 路径；找不到 `flock` 时仍拒绝无锁启动。关闭界面不会停止共享服务，模块禁用／卸载仍执行原清理流程。
@@ -58,7 +64,7 @@
 
 ## 0.3.8：已移除的历史功能
 
-旧版曾提供 adbd Root 开关，0.3.18 已完整移除。旧版验证记录仅供回溯：[历史记录](docs/adb-root-0.3.8-validation.md)。
+旧版曾提供 adbd Root 开关，0.3.18 已完整移除；0.3.37 起根据新的授权重新实现，不复用旧配置。旧版验证记录仅供回溯：[历史记录](docs/adb-root-0.3.8-validation.md)。
 
 ## 0.3.7：远程 ADB 请求历史
 
@@ -80,9 +86,9 @@
 
 空闲时停止 EasyTier 查询及重复的调试恢复，后台观察改为每 5 秒；共享时每 2 秒的防护检查保持。WebUI 隐藏时暂停前端轮询，状态仍验证进程身份和 10 秒时效。没有真机电池测量，因此只能确认减少了后台活动，不能承诺具体耗电百分比。
 
-## 当前发布：USB ADB 模块 0.3.36
+## 当前发布：USB ADB 模块 0.3.40
 
-下载：[Windows 0.3.21 + Mobile 0.3.36 正式发布版](https://github.com/cinitdev/USBLink/releases/tag/v0.3.21)。手机安装 `USBLink-Mobile-0.3.36-usb-adb-arm64.zip`，电脑安装 `USBLink-0.3.21-x64-Setup.exe`。断流后旧会话释放需新版两端配合。模块名称与安装包不再包含实验标识。
+下载：[Windows 0.3.22 + Mobile 0.3.40 正式发布版](https://github.com/cinitdev/USBLink/releases/tag/v0.3.22)。手机安装 `USBLink-Mobile-0.3.40-usb-adb-arm64.zip`，电脑安装 `USBLink-0.3.22-x64-Setup.exe`。访问身份及实时共享计时需两端配合。模块名称与安装包不含实验标识。
 
 1. 在 Magisk／APatch／KernelSU 模块页覆盖安装 ZIP，按管理器提示完成更新并重启一次，清除旧进程及可能遗留的临时挂载。同一 USB 通道的组网配置、共享开关及历史会保留；从旧 TCP 模块升级时不会自动开启新 USB 通道。
 2. 手机开发者选项开启普通 **USB 调试**，不需要无线调试，也不要求手机接到另一台电脑上。
@@ -97,7 +103,7 @@
 
 ## 旧 TCP 模块（开发兼容路径）
 
-以下说明仅适用于默认 TCP 构建，不是本次 USB ADB ZIP 使用步骤。当前源码版本为 0.2.21（本次不分发 TCP ZIP），共享开关同样控制网络；已发布历史文档中的 0.2.2 关闭后在线行为不再适用。
+以下说明仅适用于默认 TCP 构建，不是本次 USB ADB ZIP 使用步骤。当前源码版本为 0.2.25（本次不分发 TCP ZIP），共享开关同样控制网络；已发布历史文档中的 0.2.2 关闭后在线行为不再适用。
 
 本版共享手机自己的 **系统 adbd TCP 调试**，经 EasyTier 加密网络连接电脑现有 ADB / Android Studio。已移除系统无线调试的 TLS 配对通道、mDNS 发现、配对窗口与手动端口。**不需要开启无线调试，不需要 USB 线**。
 
@@ -141,7 +147,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File mobile/scripts/fetch-easytie
 powershell -NoProfile -ExecutionPolicy Bypass -File mobile/scripts/build.ps1 -UsbAdb
 ```
 
-构建产物：`release/USBLink-Mobile-0.3.36-usb-adb-arm64.zip`，同目录生成 SHA256 文件。构建会执行管理器安装／BusyBox 发现、核心、组网、网络观察故障、名称、认证、TCP 恢复/防护、重启准备、ADB 历史及返回解析、USB/IP 协议、模块集成、桌面进程交接和 WebUI 测试，然后编译 DEX 与网页。不带 `-UsbAdb` 时生成 TCP 0.2.21 模块；旧参数 `-ExperimentalUsb` 作为别名兼容。
+构建产物：`release/USBLink-Mobile-0.3.40-usb-adb-arm64.zip`，同目录生成 SHA256 文件。构建会执行管理器安装／BusyBox 发现、核心、组网、网络观察故障、名称、认证、TCP 恢复/防护、重启准备、ADB 历史及返回解析、USB/IP 协议、模块集成、桌面进程交接和 WebUI 测试，然后编译 DEX 与网页。不带 `-UsbAdb` 时生成 TCP 0.2.25 模块；旧参数 `-ExperimentalUsb` 作为别名兼容。
 
 安装 Git Bash 后可运行脚本模拟测试：
 

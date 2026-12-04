@@ -1,38 +1,44 @@
 # USBLink
 
+当前正式版本：**Windows 0.3.22 + Mobile USB 0.3.40**（2026-12-04）。新增电脑访问批准／禁止／备注、限时共享及电脑实时已共享时长＋剩余倒计时。需两端更新以使用访问身份与计时；访问限制默认关闭。见[使用和验证记录](mobile/docs/sharing-access-0.3.40-validation.md)。
+
+本次同时发布此前本地 0.3.37–0.3.39 的 adbd Root 适配、首页调整、连接质量、独立连接事件和一键诊断／脱敏报告导出，详见 [连接观察说明](mobile/docs/connection-health-0.3.39-validation.md)。
+
 USBLink 是一个中文 Windows 桌面工具，为免费的 USB/IP 组件提供图形界面。它内置 EasyTier 加密组网，可以共享和连接任意数量的 USB 设备，不需要账号或命令行。
 
-当前正式发布：**Windows 0.3.21 + Android 模块 0.3.36**，见 [GitHub 正式发布页](https://github.com/cinitdev/USBLink/releases/tag/v0.3.21)。完整变更见 [更新日志](CHANGELOG.md)。发布标签沿用 Windows 版本号，手机模块使用独立版本号。
+下载：[GitHub 正式发布页](https://github.com/cinitdev/USBLink/releases/tag/v0.3.22)。完整变更见 [更新日志](CHANGELOG.md)。发布标签沿用 Windows 版本号，手机模块使用独立版本号。
 
-本次发布包含 Windows 连接页和多来源设备交互改进，以及 Android 模块的 SQLite 命令历史、记录筛选和连续去重、状态及启动稳定性修复。Windows 与手机模块共同修复断流后旧会话残留，并改进 VPN 分流下的反向在线检测。模块包为 `USBLink-Mobile-0.3.36-usb-adb-arm64.zip`；完整细节和限制见更新日志与发行说明。
+包含 0.3.38 的 K40／APatch adbd Root 临时挂载 nosuid 修复，见 [修复记录](mobile/docs/adbd-root-0.3.38-validation.md)。可选 Root 集成默认关闭，仅当前开机有效，独立于共享偏好，外部 Root 不接管。用户自行开启后已确认 K40／APatch 和 K70／KernelSU 的真实 adbd 与普通 adb shell 为 UID 0，未验收关闭恢复及其他 ROM。
+
+保留 Windows 多来源连接、Android SQLite 命令历史及连续去重、启动稳定性与断流后旧会话释放修复。模块包为 `USBLink-Mobile-0.3.40-usb-adb-arm64.zip`；完整细节和限制见更新日志与发行说明。
 
 Windows 连接页新增可搜索的同网设备列表，可保留多个手机／电脑来源的 USB 连接；切换查看无需退出网络或重新输入配对码，不设置成员或共享数量上限。所有成员使用同一个配对码，原先分别组网的设备只需调整一次。验证范围见 [多设备连接验证](docs/multi-network-0.3.12-validation.md)。
 
 ## Android 手机模块（USB ADB）
 
-当前正式版本：Windows **0.3.21**、手机模块 **0.3.36**。修复 Android VPN 分流环境下模块回连电脑误走代理网卡的问题，检测连接绑定原 USB/IP 会话的 USBLink 本地地址；电脑手动连接时短暂在线探测失败会继续只读等待 6 秒。仍需用户点击连接一次，不会自动挂载或重复 attach。配对、共享偏好和旧会话保护规则不变。
+当前正式版本：Windows **0.3.22**、手机模块 **0.3.40**。手机连接页可批准、备注、禁止电脑；开启访问限制前先批准当前电脑。首页支持不限时、预设或自定义限时共享，到期关闭共享与网络并保留配对码；关页或重启不会续期。电脑显示已共享时长和剩余倒计时。批准、修改时限和恢复网络都不会自动挂载 USB。
 
 [USBLink Mobile](mobile/README.md) 作者为 **一只小柒夏**，要求 **Android 12+（API 31+）、ARM64、Root**。同一个 ZIP 支持 Magisk、APatch 和 KernelSU；Magisk 20.4+ 用户自行安装并授权 [KsuWebUI](https://github.com/KOWX712/KsuWebUIStandalone)，其他两种管理器可直接打开 WebUI。模块为 DEX JAR + app_process，没有独立 USBLink APK。
 
-模块 **0.3.36** 使用 SQLite 保留最近 200 条 ADB 命令历史，默认每页显示 50 条；筛选内部探测，只对相邻重复命令保留首条及其结果。ADB 返回按协议可观测内容保存。升级保留配对、共享设置和有效 SQLite 历史，不读取旧 JSON 历史。
+模块使用 SQLite 保留最近 200 条 ADB 命令历史，默认每页显示 50 条；筛选内部探测，只对相邻重复命令保留首条及其结果。ADB 返回按协议可观测内容保存。升级保留配对、共享设置和有效 SQLite 历史，不读取旧 JSON 历史。连接事件使用独立 SQLite，同样保留 200 条、每页 50 条，不混入命令内容。
 
 保留损坏运行记录的启动恢复、网络查询／路由误断开、端口复用和双向传输修复。关闭共享会断开网络，保留配对码；再次开启连接原网络，重启遵循保存的开关。减少了关闭状态的后台活动，但没有实际电量测量。
 
 手机与电脑加入同一个 USBLink 网络，在手机开启普通 USB 调试与“共享这台手机”，再从电脑连接页选择手机、点击连接设备。首次需在手机确认 RSA 授权；使用电脑已有 ADB / Android Studio，无需无线调试或 `adb connect`，USBLink 不启动另一套桌面 ADB。
 
-启停共享可能重启系统 adbd、中断现有调试；日常操作无需重启手机。模块不管理 adbd Root 权限。电脑断线后须手动连接，不自动重挂载。WebUI 使用蓝白／藏蓝的设备、连接、历史、设置四页布局，保留手机型号和静默刷新。
+启停共享或切换 adbd Root 可能重启系统 adbd、中断现有调试；日常共享操作无需重启手机。Root 控件位于首页“调试与权限”首行，仅撤销本模块拥有的权限，不接管其他工具提供的 Root。电脑断线后须手动连接，不自动重挂载。WebUI 使用蓝白／藏蓝的设备、连接、历史、设置四页布局，保留手机型号和静默刷新。
 
 桌面更新会话修复需要两端都更新。模块通过配对认证确认原桌面进程正在退出，或新桌面进程已完成启动清理，才释放对应旧会话。强制结束且尚未重新启动桌面时，连接可能暂时仍显示；网络超时本身不作为踢掉设备的证据。新版启动就绪后会清理已确认的旧占用，点击连接仍只提交一次挂载。验证边界见 [更新会话修复](docs/upgrade-session-0.3.19.md)。
 
-模块数据位于 `/data/adb/usblink/`。本次检查复用各项定向测试与构建结果，确认 Windows 安装包和手机模块版本及 SHA-256；未将新版刷入 K70，也未复现断网过程。不能据此保证所有代理核心和自定义路由规则，见 [Windows 验证记录](docs/network-session-0.3.21-validation.md) 与 [手机验证记录](mobile/experimental/usbip/MODULE.md)。
+模块数据位于 `/data/adb/usblink/`。本次发布复用定向协议、SQLite、前端与构建检查，并核对产物版本及 SHA-256；未把最终包刷入手机或安装到当前电脑。访问批准到实际挂载、限时真实休眠唤醒及其他 ROM 尚需真机验证，见 [本版验证记录](mobile/docs/sharing-access-0.3.40-validation.md)。正式发布渠道不代表所有管理器／ROM 均已验收，也没有实测电量结论。
 
 手机仅提供 **Android ADB Interface**，不支持 MTP 便携设备、资源管理器浏览手机存储、Fastboot、U 盘或外接手机共享。用户已在骁龙和天玑手机上测试可用（2026-11-09 反馈），0.3.25 起不再使用实验标识。要求 Android 12+、ARM64、Root，具体 ROM／管理器组合以实测为准。
 
 ## Windows 安装程序
 
-本次配套安装文件为 `USBLink-0.3.21-x64-Setup.exe` 和 `USBLink-Mobile-0.3.36-usb-adb-arm64.zip`。断流后的旧会话释放需要新版两端配合，建议一起更新。本次不分发 TCP 开发 ZIP。
+本次配套安装文件为 `USBLink-0.3.22-x64-Setup.exe` 和 `USBLink-Mobile-0.3.40-usb-adb-arm64.zip`。建议两端一起更新；旧电脑在访问限制关闭时仍可连接，开启限制后需要新版电脑证明身份。本次不分发 TCP 开发 ZIP。
 
-从 [本次发布页](https://github.com/cinitdev/USBLink/releases/tag/v0.3.21) 下载 Windows x64 的 `Setup.exe` 安装包。双击打开中文安装向导，选择安装目录后完成安装；可创建开始菜单和桌面快捷方式，也可以从 Windows“设置 → 应用”中卸载。默认安装到当前用户目录。发布页附有 SHA-256 校验文件。
+从 [本次发布页](https://github.com/cinitdev/USBLink/releases/tag/v0.3.22) 下载 Windows x64 的 `Setup.exe` 安装包。双击打开中文安装向导，选择安装目录后完成安装；可创建开始菜单和桌面快捷方式，也可以从 Windows“设置 → 应用”中卸载。默认安装到当前用户目录。发布页附有 SHA-256 校验文件。
 
 安装包会检查 WebView2，缺失时联网下载并安装。USB 驱动仍通过应用“设置”页安装；EasyTier 和许可证已包含在程序及安装资源中。已开启的开机启动项会指向新的安装路径。
 
@@ -115,7 +121,7 @@ cargo test --manifest-path src-tauri\Cargo.toml
 npm run tauri:build
 ```
 
-默认构建会生成 NSIS 安装包：`src-tauri\target\release\bundle\nsis\USBLink_0.3.21_x64-setup.exe`。安装器配置位于 `src-tauri/tauri.conf.json`，升级/卸载检查位于 `src-tauri/installer-hooks.nsh`，自定义模板来源及验证步骤见 [安装器维护说明](src-tauri/INSTALLER.md)。
+默认构建会生成 NSIS 安装包：`src-tauri\target\release\bundle\nsis\USBLink_0.3.22_x64-setup.exe`。安装器配置位于 `src-tauri/tauri.conf.json`，升级/卸载检查位于 `src-tauri/installer-hooks.nsh`，自定义模板来源及验证步骤见 [安装器维护说明](src-tauri/INSTALLER.md)。
 
 在没有运行中的 USBLink、没有现有安装和同名快捷方式的测试账户中，可以运行 `tests/installer-smoke.ps1` 验证静默安装、覆盖安装、文件校验、快捷方式、卸载注册及卸载后保留用户文件；脚本不启动应用，并恢复测试前的开机启动项。
 
