@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Desktop20Regular, Phone20Regular, Search20Regular, Dismiss16Regular, ChevronDown16Regular } from '@fluentui/react-icons';
 import { networkDeviceRows } from './network-devices.mjs';
 import { peerStatusLabel } from './peer-state.mjs';
+import { SharingClock } from './SharingClock';
 
 export function NetworkDevices({ peers, selectedIp, select, mounts, mountsKnown, disabled, children }) {
   const [query, setQuery] = useState('');
@@ -16,7 +17,7 @@ export function NetworkDevices({ peers, selectedIp, select, mounts, mountsKnown,
       return <article key={peer.ip} className={`cx-peer ${expanded ? 'expanded' : ''}`}>
         <button type="button" className="cx-peer-toggle" aria-label={`查看 ${peer.name} ${peer.ip} 的设备`} aria-expanded={expanded} disabled={disabled} onClick={() => { setCollapsedIp(expanded ? peer.ip : null); if (peer.ip !== selectedIp) select(peer.ip); }}>
           <span className="cx-peer-icon"><Icon /></span>
-          <span className="cx-peer-copy"><strong>{peer.name}</strong><small>{peer.os === 'android' ? 'Android 手机' : peer.os === 'windows' ? 'Windows 电脑' : '网络设备'}<span>·</span>{peer.ip}</small></span>
+          <span className="cx-peer-copy"><strong>{peer.name}</strong><small>{peer.os === 'android' ? 'Android 手机' : peer.os === 'windows' ? 'Windows 电脑' : '网络设备'}<span>·</span>{peer.ip}</small><SharingClock peer={peer} /></span>
           <span className="cx-peer-connection">{peer.mountedCount > 0 ? `${mountsKnown && peer.online && peer.usbReady !== false ? '已连接' : '保留挂载'} ${peer.mountedCount} 个 USB` : ''}</span>
           <span className={`cx-peer-status ${peer.online ? 'online' : ''}`} title={peerStatusLabel(peer)}><i className={`status-dot ${peer.online ? 'online' : ''}`} />{status}</span>
           <ChevronDown16Regular className="cx-peer-chevron" />

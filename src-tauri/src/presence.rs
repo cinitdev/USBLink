@@ -8,6 +8,45 @@ use uuid::Uuid;
 pub(crate) const MAGIC: &[u8; 8] = b"USBLINK3";
 pub(crate) const OWNER_MAGIC: &[u8; 8] = b"USBLINK5";
 pub(crate) const TRANSPORT_MAGIC: &[u8; 8] = b"USBLINK6";
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all="camelCase")]
+pub(crate) struct SharingInfo {
+    pub enabled: bool,
+    pub elapsed_ms: u64,
+    pub remaining_ms: i64,
+    pub limit_minutes: u32,
+    pub access: String,
+    #[serde(default)]
+    pub sampled_at: u64,
+}
+impl SharingInfo {
+    pub(crate) fn access_problem(&self) -> Option<&'static str> {
+        match self.access.as_str() {
+            "allowed" | "unrestricted" => None,
+            "pending" => Some("请在手机连接页的电脑访问管理中批准这台电脑"),
+            "blocked" => Some("这台电脑已被手机禁止访问"),
+            _ => Some("手机无法验证本机身份，请更新电脑端 USBLink 并检查连接"),
+        }
+    }
+}
+pub(crate) fn sharing_info(host: &str) -> Option<SharingInfo> {
+    let key=crate::mesh::presence_token().ok()??;
+    let ip=host.parse::<std::net::Ipv4Addr>().ok()?;
+    let mut stream=TcpStream::connect_timeout(&(ip,3241).into(),Duration::from_millis(900)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(4))).ok()?;
+    stream.set_write_timeout(Some(Duration::from_secs(2))).ok()?;
+    let nonce=*Uuid::new_v4().as_bytes();
+    let tag=authenticator(&key,b"USBLink sharing info request v1\0",&nonce,&[]).finalize().into_bytes();
+    stream.write_all(b"USBLINK8").ok()?;stream.write_all(&nonce).ok()?;stream.write_all(&tag).ok()?;
+    let mut size=[0;4];stream.read_exact(&mut size).ok()?;
+    let size=u32::from_be_bytes(size) as usize;if size==0 || size>2048{return None;}
+    let mut payload=vec![0;size];let mut tag=[0;32];stream.read_exact(&mut payload).ok()?;stream.read_exact(&mut tag).ok()?;
+    authenticator(&key,b"USBLink sharing info response v1\0",&nonce,&payload).verify_slice(&tag).ok()?;
+    let mut value:SharingInfo=serde_json::from_slice(&payload).ok()?;
+    if value.remaining_ms < -1 || value.limit_minutes>10080 || value.elapsed_ms>315_576_000_000 || !matches!(value.access.as_str(),"allowed"|"unrestricted"|"pending"|"blocked"|"unverified"){return None;}
+    value.sampled_at=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
+    Some(value)
+}
 const REQUEST: &[u8] = b"USBLink presence request v1\0";
 const RESPONSE: &[u8] = b"USBLink presence response v1\0";
 const OWNER_REQUEST: &[u8] = b"USBLink desktop owner request v1\0";

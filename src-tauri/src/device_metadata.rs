@@ -87,6 +87,12 @@ fn handle_connection(mut stream: TcpStream) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let mut magic = [0; 8];
     stream.read_exact(&mut magic).map_err(|e| e.to_string())?;
+    if &magic == crate::computer_identity::MAGIC {
+        if let Some(key) = crate::mesh::presence_token()? {
+            return crate::computer_identity::respond(&mut stream, &key);
+        }
+        return Err("没有可用的配对认证".into());
+    }
     if &magic == crate::presence::TRANSPORT_MAGIC {
         if let Some(key) = crate::mesh::presence_token()? {
             return crate::presence::respond_transport(&mut stream, &key);

@@ -17,6 +17,7 @@ mod atomic_file;
 mod attachment;
 mod attachment_preflight;
 mod connections;
+mod computer_identity;
 mod detachment;
 mod device_metadata;
 mod device_names;
@@ -38,6 +39,7 @@ const KNOWN_BAD_UDE_DRIVER_VERSION: &str = "1.45.29.368";
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct EnvironmentStatus {
+    computer_identity: Option<String>,
     computer_name: String,
     usbipd_installed: bool,
     usbip_installed: bool,
@@ -477,6 +479,7 @@ fn get_environment_status_blocking() -> Result<EnvironmentStatus, String> {
     let usbip_version = version(usbip.as_deref());
     let (usbip_safe, usbip_problem) = usbip_safety(usbip.as_deref());
     Ok(EnvironmentStatus {
+        computer_identity: computer_identity::fingerprint().ok(),
         computer_name: env::var("COMPUTERNAME").unwrap_or_else(|_| "这台电脑".into()),
         usbipd_installed: usbipd.is_some(),
         usbip_installed: usbip.is_some(),

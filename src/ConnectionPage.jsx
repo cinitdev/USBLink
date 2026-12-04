@@ -1,3 +1,4 @@
+import { SharingClock } from './SharingClock';
 import { useId, useState } from 'react';
 import {
   Add20Regular, ArrowClockwise20Regular, Checkmark16Regular, Copy20Regular,
@@ -55,7 +56,7 @@ function MountedDevices({ snapshot, stopAll, stopDevice, detachingDevice, busy, 
       const presence = disconnecting ? '正在断开' : !known ? '状态待确认' : mountPresence(device, peers, networkReady);
       return <div className="cx-mount-row" key={`${device.host}|${device.port}`} aria-busy={disconnecting}>
         <span className="cx-mount-icon"><UsbPlug20Regular /></span>
-        <div className="cx-device-copy"><strong>{device.name}</strong><small>来自 {source?.name || device.host}{source?.name && <><span>·</span>{device.host}</>}</small><small>USB {device.busId}<span>·</span>本机端口 {device.port}</small></div>
+        <div className="cx-device-copy"><strong>{device.name}</strong><small>来自 {source?.name || device.host}{source?.name && <><span>·</span>{device.host}</>}</small><small>USB {device.busId}<span>·</span>本机端口 {device.port}</small><SharingClock peer={source} /></div>
         <StateLabel ready={presence === '已连接'} pending={disconnecting}>{presence}</StateLabel>
         <button className="cx-button" disabled={!!busy} onClick={() => stopDevice(device)} aria-label={`断开 ${device.name}（${device.host}，端口 ${device.port}）`}><PlugDisconnected20Regular />{disconnecting ? '正在断开…' : '断开'}</button>
       </div>;
@@ -88,6 +89,7 @@ export function ConnectionPage({ activeBusIds, joinProblem, hidePairingCode, ope
     <header className="cx-page-header"><div><h1>连接</h1><p>手机和电脑，都在同一个网络里。</p></div><div className="cx-header-actions"><button className="cx-button" onClick={refresh} disabled={!!busy} aria-label="刷新连接状态"><ArrowClockwise20Regular className={remoteLoading ? 'spin' : ''} />刷新</button>{mesh.configured && <button className="cx-button accent" aria-expanded={panel === 'invite'} onClick={() => togglePanel('invite')}><Add20Regular />添加设备</button>}</div></header>
     {mesh.configured && <section className={`cx-network-bar ${mesh.problem ? 'problem' : ''}`} aria-label="当前网络"><span className="cx-network-icon"><NetworkCheck20Regular /></span><div><strong>{mesh.problem ? '网络需要处理' : mesh.running ? '我的设备网络' : '正在准备网络'}</strong><p>{mesh.localIp || '等待分配地址'}<span>·</span>{onlineCount} 台设备在线</p></div><button className="cx-button" aria-label="管理网络" aria-expanded={panel === 'manage'} onClick={() => togglePanel('manage')}><Settings20Regular />管理网络</button></section>}
     <div className="cx-scroll">
+      {environment.computerIdentity && <p className="cx-transport-note" title={environment.computerIdentity}>本机身份指纹 {environment.computerIdentity.slice(0, 24).match(/.{1,4}/g)?.join(' ')}… · 在手机批准前可核对</p>}
       {mesh.problem && <p className="cx-notice error" role="status"><ErrorCircle20Regular />{mesh.problem}{mesh.needsRepair && <button className="cx-button" disabled={!!busy} onClick={repairNetwork}>{busy === 'mesh-repair' ? '正在修复…' : '修复网络'}</button>}</p>}
       {mesh.configured && panel && <section className="cx-panel" aria-label={panel === 'invite' ? '添加设备' : '网络管理'}><header><h2>{panel === 'invite' ? '让更多设备加入' : '网络管理'}</h2><button className="icon-button" aria-label="收起网络面板" onClick={() => togglePanel(panel)}><Dismiss16Regular /></button></header>
         <p>在手机模块或另一台电脑上选择“加入网络”，填入同一个配对码。请只分享给信任的人。</p>

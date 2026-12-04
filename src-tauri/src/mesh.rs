@@ -87,6 +87,7 @@ pub struct MeshPeer {
     pub usb_kind: String,
     pub adb_ready: bool,
     pub adb_state: String,
+    pub sharing_info: Option<crate::presence::SharingInfo>,
     pub problem: Option<String>,
     pub os: String,
     pub latency: String,
@@ -616,6 +617,7 @@ fn parse_peers(values: &[Value]) -> (Option<String>, Vec<MeshPeer>, bool) {
             usb_kind: "usbip".into(),
             adb_ready: false,
             adb_state: "unavailable".into(),
+            sharing_info: None,
             problem: Some("正在验证对方电脑是否在线".into()),
             os: "unknown".into(),
             latency: item
@@ -647,6 +649,13 @@ fn check_peer_health(peers: &mut [MeshPeer]) {
                     peer.adb_ready = health.adb_ready;
                     peer.adb_state = health.adb_state.into();
                     peer.problem = health.problem;
+                    if peer.online && peer.os=="android" {
+                        peer.sharing_info=crate::presence::sharing_info(&peer.ip);
+                        if let Some(info)=&peer.sharing_info {
+                            if let Some(problem)=info.access_problem() {peer.usb_ready=false;peer.problem=Some(problem.into());}
+                            if !info.enabled || info.remaining_ms==0 {peer.usb_ready=false;peer.problem=Some("手机共享已结束".into());}
+                        }
+                    }
                 });
             }
         });
@@ -658,7 +667,14 @@ pub(crate) fn require_usb_peer(host: &str) -> Result<crate::peer_health::Health,
 }
 
 pub(crate) fn wait_usb_peer(host: &str) -> Result<crate::peer_health::Health, String> {
-    require_usb_peer_with(host, crate::peer_health::probe_for_attach)
+    let health=require_usb_peer_with(host, crate::peer_health::probe_for_attach)?;
+    if health.os=="android" {
+        if let Some(info)=crate::presence::sharing_info(host) {
+            if let Some(problem)=info.access_problem(){return Err(problem.into());}
+            if !info.enabled || info.remaining_ms==0 {return Err("手机共享已结束，请在手机重新开启".into());}
+        }
+    }
+    Ok(health)
 }
 
 fn require_usb_peer_with(host: &str, observe: impl FnOnce(&str) -> crate::peer_health::Health) -> Result<crate::peer_health::Health, String> {

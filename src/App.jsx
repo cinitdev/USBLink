@@ -25,6 +25,7 @@ const defaultRelay = "tcp://183.230.36.171:11010";
 const legacyRelay = "tcp://public.easytier.top:11010";
 const demoPairingCode = "USBLINK1-eyJ2ZXJzaW9uIjoxLCJuZXR3b3JrX25hbWUiOiJ1c2JsaW5rLWRlbW8iLCJuZXR3b3JrX3NlY3JldCI6ImRlbW8iLCJyZWxheSI6InRjcDovL3B1YmxpYy5lYXN5dGllci50b3A6MTEwMTAifQ";
 const demoPeers = previewMulti ? previewNetworkPeers(12) : previewAndroid ? [{ name: "USBLink-Android", ip: "10.126.126.2", online: previewAndroid !== 'offline', usbReady: previewAndroid === 'usb', usbKind: previewAndroid.startsWith('usb') ? 'android-adb-experimental' : 'usbip', os: 'android', adbReady: previewAndroid === 'ready', adbState: previewAndroid, latency: '3.5', tunnel: 'udp' }] : [{ name: "OFFICE-PC", ip: "10.126.126.2", online: true, os: "windows", latency: "3.5", tunnel: "udp" }];
+if (previewAndroid) for (const peer of demoPeers) peer.sharingInfo = { enabled: true, elapsedMs: 720000, remainingMs: 1800000, limitMinutes: 30, access: 'unrestricted', sampledAt: Date.now() };
 const demoMesh = previewUnpaired
   ? { configured: false, running: false, localIp: null, networkName: null, relay: defaultRelay, peerCount: 0, peers: [], pairingCode: null, problem: null, needsRepair: false }
   : previewLegacy
@@ -149,6 +150,17 @@ export default function App() {
   const [meshServiceReady, setMeshServiceReady] = useState(!nativeApp);
   const [devices, setDevices] = useState(nativeApp ? [] : demoDevices);
   const [peers, setPeers] = useState(nativeApp ? [] : demoMesh.peers);
+  useEffect(() => {
+    if (nativeApp || !previewAndroid) return;
+    const update = () => { if (!document.hidden) setPeers(current => current.map(peer => {
+      const sample = demoPeers.find(item => item.ip === peer.ip)?.sharingInfo;
+      if (!sample) return peer;
+      const age = Date.now() - sample.sampledAt;
+      return { ...peer, sharingInfo: { ...sample, elapsedMs: sample.elapsedMs + age, remainingMs: Math.max(0, sample.remainingMs - age), sampledAt: Date.now() } };
+    })); };
+    const timer = setInterval(update, 3000); update();
+    return () => clearInterval(timer);
+  }, []);
   const peersSnapshot = useRef(peers);
   const meshSnapshot = useRef(mesh);
   const [selectedPeerIp, setSelectedPeerIp] = useState(nativeApp ? "" : demoMesh.peers[0]?.ip || "");
