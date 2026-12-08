@@ -48,9 +48,9 @@ const HistoryRecord = memo(function HistoryRecord({ item, epoch, loadDetail }) {
   return <li className="history-record">
     <details className="history-record-details" onToggle={event => setExpanded(event.currentTarget.open)}>
       <summary>
-        <span className="history-record-icon" aria-hidden="true"><Icon /></span>
+        <span className="history-record-rail"><time dateTime={stamp.iso}>{stamp.time.slice(0, 5)}</time><span className="history-record-icon" aria-hidden="true"><Icon /></span></span>
         <span className="history-record-summary">
-          <span className="history-record-meta"><strong>{family ? family + ' · ' : ''}{historyLabel(item)}</strong><time dateTime={stamp.iso}>{stamp.time}</time></span>
+          <span className="history-record-meta"><strong>{family || historyLabel(item)}</strong><span>{family ? historyLabel(item) : ''}</span></span>
           <code className="history-command-preview" dir="auto">{command}</code>
           <span className="history-result-brief">{historyResultLabel(item)}</span>
           <span className="history-record-source"><Desktop24Regular aria-hidden="true" /><span>{item.peer || '来源未知'}</span><span className="history-detail-hint">详情<ChevronRight20Regular aria-hidden="true" /></span></span>
@@ -152,16 +152,15 @@ export function CommandHistory({ history, stale, disabled, run, busy }) {
   const loadOlder = () => load(applied.filter, applied.query, entries.at(-1).id);
   return <section className="command-history" aria-labelledby="history-title">
     <div className="history-heading">
-      <span className="history-heading-icon" aria-hidden="true"><History24Regular /></span>
-      <div><h2 id="history-title">ADB 历史记录</h2><p>本机保留 {history.count} 条 · 最多 {history.limit} 条</p></div>
+      <div><h2 id="history-title">最近活动</h2><p>{history.count} / {history.limit} 条 · 仅存于这台手机</p></div>
       <button className="history-clear text-button" disabled={disabled || (!history.count && !history.problem)} onClick={() => setConfirm(true)}><Delete20Regular aria-hidden="true" />清空</button>
     </div>
     <div className="group history-controls">
       <form className="history-search" role="search" aria-label="历史记录筛选" onSubmit={event => { event.preventDefault(); applyFilter(filter); }}><Search20Regular aria-hidden="true" /><input type="search" aria-label="搜索全部历史的命令、返回内容或来源" placeholder="搜索命令、返回内容、来源" maxLength={128} autoComplete="off" spellCheck="false" value={query} onChange={event => setQuery(event.target.value)} />{query && <button type="button" className="icon-button" aria-label="清除历史搜索" onClick={resetFilters}><Dismiss20Regular /></button>}<button type="submit" className="text-button" disabled={disabled || loading}>搜索</button></form>
-      <div className="history-filters" role="group" aria-label="按请求类型筛选">{filters.map(item => <button key={item.id} disabled={disabled || loading} aria-pressed={applied.filter === item.id} onClick={() => applyFilter(item.id)}>{item.label}</button>)}</div>
+      <div className="history-filter-bar"><label htmlFor="history-category">请求类型</label><select id="history-category" aria-label="按请求类型筛选" disabled={disabled || loading} value={applied.filter} onChange={event => applyFilter(event.target.value)}>{filters.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select><span>{entries.length} 条 / 页</span></div>
     </div>
     <div className="history-view-status"><span className={stale || queryError ? 'is-stale' : ''}><i aria-hidden="true" />{loading ? '正在查询全部历史' : stale || queryError ? '上次记录 · 待同步' : older?.before > 0 ? '正在查看较早记录' : '最新记录 · 自动同步'}</span><span>{filtered ? '共匹配 ' + (data.matchedCount ?? entries.length) + ' 条 · 本页 ' + entries.length + ' 条' : '当前页 ' + entries.length + ' 条'}</span></div>
-    <p className="history-scope-note">只记录 ADB 命令 · 同一电脑连续发送相同命令只保留第一条及其返回；后台协议不记录，也不会打断去重。{filtered && `当前筛选：${filters.find(item => item.id === applied.filter)?.label}${applied.query ? ' · ' + applied.query : ''}；范围为全部已保存记录。`}</p>
+    {filtered && <p className="history-scope-note">{`筛选全部已保存记录：${filters.find(item => item.id === applied.filter)?.label}${applied.query ? ' · ' + applied.query : ''}`}</p>}
     {queryError && <div className="message error" role="status"><Info20Regular /><p>{queryError}</p><button className="text-button" disabled={disabled || loading} onClick={() => load(filter, query.trim())}>重试</button></div>}
     {history.problem && <div className="message error" role="status"><Info20Regular /><p>{history.problem}</p></div>}
     {confirm && <div className="history-confirm" role="group" aria-labelledby="history-clear-title"><span className="history-confirm-icon"><Delete20Regular /></span><div><h3 id="history-clear-title">清空全部历史记录？</h3><p>将删除这台手机保存的 {history.count} 条记录，无法恢复。新请求仍会继续记录。</p></div><div className="button-row"><button className="secondary-button" disabled={!!busy} onClick={() => setConfirm(false)}>保留记录</button><button className="danger-button" disabled={disabled} onClick={async () => { if (await run('clear-history', {}, '历史记录已清空。')) { setOlder(null); setConfirm(false); resetFilters(); } }}>{busy === 'clear-history' ? '正在清空…' : '确认清空'}</button></div></div>}

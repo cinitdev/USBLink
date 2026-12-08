@@ -14,7 +14,7 @@ await fs.mkdir(path.join(root, 'build'), { recursive: true });
 const temp = await fs.mkdtemp(path.join(root, 'build', 'managers-test-'));
 const dir = posix(temp);
 await fs.mkdir(path.join(temp, 'module'));
-const installer = (await fs.readFile(path.join(root, 'ksu/customize.sh'), 'utf8')).replaceAll('\r\n', '\n');
+const installer = (await fs.readFile(path.join(root, 'module/customize.sh'), 'utf8')).replaceAll('\r\n', '\n');
 const installerPath = path.join(temp, 'customize.sh');
 await fs.writeFile(installerPath, installer);
 const cases = [
@@ -66,7 +66,7 @@ printf 'INSTALL_FINISHED\\n'
   }
 }
 
-const common = (await fs.readFile(path.join(root, 'ksu/bin/common.sh'), 'utf8')).replaceAll('\r\n', '\n');
+const common = (await fs.readFile(path.join(root, 'module/bin/common.sh'), 'utf8')).replaceAll('\r\n', '\n');
 const managerPaths = ['ap/bin/busybox', 'ksu/bin/busybox', 'magisk/busybox'];
 const flockCases = [
   { name: 'magisk-only', binaries: { 'magisk/busybox': true }, selected: 'magisk/busybox' },

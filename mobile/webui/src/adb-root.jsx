@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ShieldCheckmark24Regular, ArrowSync20Regular } from '@fluentui/react-icons';
+import { ShieldCheckmark24Regular, ArrowSync20Regular, Info16Regular } from '@fluentui/react-icons';
+import { Sheet } from './ui.jsx';
 import { createStatusPolling } from './request-flow.mjs';
 import { adbdRootActions, validateAdbdRoot } from './adb-root-model.mjs';
 
 export function AdbdRootControl({ client, status, disabled, stale, busy, run }) {
   const [observation, setObservation] = useState({ value: null, confirmed: false, checking: true, error: '' });
   const [confirmation, setConfirmation] = useState(null);
+  const [info, setInfo] = useState(false);
   const refresh = useRef(() => {});
   useEffect(() => {
     let disposed = false, generation = 0, reading = null, polling;
@@ -68,15 +70,13 @@ export function AdbdRootControl({ client, status, disabled, stale, busy, run }) 
   return <div className="adbd-root-entry" role="group" aria-label="adbd Root 运行模式">
     <div className="row adbd-root-row">
       <span className="row-icon"><ShieldCheckmark24Regular /></span>
-      <div className="row-content"><strong>adbd Root 运行模式</strong><span className={fresh && value?.active === true ? 'access-ok' : ''}>{busy === 'set-adbd-root' ? '正在切换权限…' : label}</span></div>
+      <div className="row-content"><button className="permission-title" onClick={() => setInfo(true)} aria-label="adbd Root 权限说明">adbd Root<Info16Regular /></button><span className={fresh && value?.active === true ? 'access-ok' : ''}>{busy === 'set-adbd-root' ? '正在切换权限…' : label}</span></div>
       {actions.external ? <span className={'badge ' + (fresh ? 'active' : '')}>{fresh ? '外部提供' : '待确认'}</span> : recovery
         ? <button className="text-button" disabled={!!busy} onClick={() => setConfirmation(false)}>关闭并恢复</button>
         : <button className="switch" role="switch" aria-label="adbd Root 运行模式" aria-checked={actions.checked} aria-busy={busy === 'set-adbd-root'} disabled={!actions.enable && !actions.disable} onClick={() => setConfirmation(!actions.disable)}><span /></button>}
     </div>
     <div className="panel-body adbd-root-details">
-      <p className="muted">{fresh && actions.external ? '已有其他方式提供 adbd Root，USBLink 不接管或关闭它。' : '让远程 adb shell、push / pull 使用 adbd 的 Root 权限，与 WebUI Shell 授权分别管理。默认关闭，仅本次开机有效；停止模块或重启后不会自动赋予 Root。'}</p>
       {(observation.error || fresh && value?.problem) && <p className="field-error" role="status">{observation.error || value.problem}</p>}
-      <button type="button" className="text-button" disabled={!!busy || observation.checking || !client.available} onClick={() => refresh.current()}><ArrowSync20Regular />重新检测 adbd</button>
       {confirmation !== null && <div className="confirm-box" role="group" aria-label="确认切换 adbd 权限">
         <p>{confirmation ? '开启' : '关闭'}会重启系统 adbd，当前 USB 和网络调试连接会断开，之后需在电脑手动连接。共享开关和配对信息保留，不会自动补试或挂载。</p>
         {!confirmAllowed && <p>当前权限状态已变化，请重新检测后操作。</p>}
@@ -88,5 +88,6 @@ export function AdbdRootControl({ client, status, disabled, stale, busy, run }) 
         }}>{confirmation ? '确认开启' : '确认关闭'}</button></div>
       </div>}
     </div>
+    <Sheet open={info} title="adbd Root" onClose={() => setInfo(false)}><p className="sheet-note">{fresh && actions.external ? '已有其他方式提供 adbd Root，USBLink 不接管或关闭它。' : '让远程 adb shell、push / pull 使用 adbd 的 Root 权限，与 WebUI Shell 授权分别管理。默认关闭，仅本次开机有效；停止模块或重启后不会自动赋予 Root。'}</p><p className="sheet-note">切换会重启系统 adbd 并中断调试，之后需在电脑手动连接。</p><button type="button" className="secondary-button full" disabled={!!busy || observation.checking || !client.available} onClick={() => refresh.current()}><ArrowSync20Regular />重新检测 adbd</button></Sheet>
   </div>;
 }

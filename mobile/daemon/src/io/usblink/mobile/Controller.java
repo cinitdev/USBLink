@@ -51,11 +51,11 @@ public final class Controller implements Closeable {
         try{enabled=store.load();}catch(IOException e){storeProblem=e.getMessage();}
         try{schedule=new SharingSchedule(platform,store.timing(),enabled);}catch(IOException e){storeProblem=e.getMessage();enabled=false;try{schedule=new SharingSchedule(platform,Json.map(),false);}catch(IOException impossible){throw new IllegalStateException(impossible);}}
         proxy.admission(socket->{
-            if(!schedule.permits())return ()->false;
+            if(!schedule.permits() || !mesh.allowsPeer(socket.getInetAddress().getHostAddress()))return ()->false;
             try{
                 ComputerIdentity identity=ComputerIdentity.query(socket,mesh.presenceKey());
                 java.util.function.BooleanSupplier permission=access==null?()->true:access.permit(identity);
-                return ()->schedule.permits() && permission.getAsBoolean();
+                return new SharingTransport.Permission(identity,()->schedule.permits() && mesh.allowsPeer(socket.getInetAddress().getHostAddress()) && permission.getAsBoolean());
             }catch(IOException e){return ()->false;}
         });
     }
@@ -64,6 +64,7 @@ public final class Controller implements Closeable {
         try{
             expireSharing();
             if(enabled && recovered && !blocked){mesh.setEnabled(true);mesh.tick();}
+            proxy.enforceAccess();
             reconcile();
         }catch(Exception e){if(!blocked)fail("组网检查失败，共享已暂停，请检查网络状态");}
         finally{updatePresence();observeEvents();}
@@ -77,10 +78,14 @@ public final class Controller implements Closeable {
                 !enabled?PresenceServer.OFF:proxy.active("adb")?PresenceServer.READY:PresenceServer.PREPARING;
             presence.configure(ip,key,phase+(proxy.usb()?4:0));
             presence.export(proxy.export());
+            String observedState=state;
+            String preparation=state.equals("waiting_system") || state.equals("starting")?problem:null;
             presence.metadata(peer->{
                 ComputerIdentity identity=ComputerIdentity.query(peer,key);
                 String decision=access==null?"unrestricted":access.observe(identity);
-                Map<String,Object> value=schedule.status();value.put("enabled",schedule.permits());value.put("access",decision);return value;
+                Map<String,Object> value=schedule.status();value.put("enabled",schedule.permits());value.put("access",decision);value.put("sharingMode",mesh.sharingMode());value.put("pathAllowed",mesh.allowsPeer(peer.getInetAddress().getHostAddress()));
+                value.put("sharingState",observedState);value.put("preparation",preparation);
+                value.put("occupancy",proxy.occupancy());return value;
             });presenceProblem=null;
         }catch(IOException e){presence.stop();presenceProblem=e.getMessage();}
     }
@@ -115,11 +120,13 @@ public final class Controller implements Closeable {
             if(storeProblem!=null){fail(storeProblem);return;}
             mesh.setEnabled(true);
             if(startAttempted)connectPort=platform.maintainTcpPort();
+            // Observe boot/firewall stability while EasyTier prepares its address.
+            // This never changes adbd or opens a listener before network readiness.
+            String preparation=startAttempted?null:platform.sharingStartupProblem();
             String ip=mesh.localIp();
             // A network outage revokes the proxy but does not repeatedly restart system adbd.
             if(ip==null || ip.isEmpty()){proxy.stopAll(mesh.unavailableReason());state="waiting_network";problem="等待设备网络就绪";return;}
             if(!startAttempted){
-                String preparation=platform.sharingStartupProblem();
                 if(preparation!=null){state="waiting_system";problem=preparation;return;}
                 startAttempted=true;platform.startTcp();connectPort=platform.tcpPort();
             }
@@ -158,6 +165,14 @@ public final class Controller implements Closeable {
     static boolean readOnly(String action){return action.equals("computer-access") || action.equals("status") || action.equals("pairing-code") || action.equals("history") || action.equals("get-adbd-root") || action.equals("diagnostics") || action.equals("export-diagnostics") || action.equals("connection-events");}
     private Map<String,Object> perform(String action,Map<String,Object> input)throws IOException {
         switch(action) {
+            case "set-sharing-mode":
+                String mode=SharingMode.parse(input.get("mode")).value;
+                if(!mode.equals(mesh.sharingMode()) || Boolean.TRUE.equals(mesh.status().get("modeBlocked"))){
+                    presence.stop();proxy.stopAll("sharing_mode_changed");
+                    try{mesh.setSharingMode(mode);}finally{state="waiting_network";problem="正在按共享方式准备网络，电脑需手动连接";}
+                    record("network","SHARING_MODE_CHANGED");reconcile();
+                }
+                return status();
             case "computer-access":if(access==null)throw new IOException("当前模块不支持电脑访问管理");return access.page(input);
             case "set-computer-access":
                 if(access==null || !(input.get("enabled") instanceof Boolean))throw new IllegalArgumentException("访问管理开关无效");

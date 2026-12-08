@@ -14,7 +14,7 @@ final class StateLayout {
     private StateLayout() {}
     private static String group(String name) {
         switch(name) {
-            case "mesh.json":case "sharing.json":return "config";
+            case "mesh.json":case "sharing.json":case "network-mode.json":return "config";
             case "adb-history.db":case "adb-history.db-wal":case "adb-history.db-shm":case "adb-history.db-journal":return "history";
             case "adbd-tcp.json":case "mesh.toml":case "mesh.route":return "runtime";
             default:return null;

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createClient, makeCommand, validateEnvironment } from '../src/api.mjs';
 
-const script = readFileSync(new URL('../../ksu/bin/usblinkctl', import.meta.url), 'utf8').replaceAll('/system/bin/id', 'mock_id').replaceAll('/system/bin/toybox', 'mock_toybox');
+const script = readFileSync(new URL('../../module/bin/usblinkctl', import.meta.url), 'utf8').replaceAll('/system/bin/id', 'mock_id').replaceAll('/system/bin/toybox', 'mock_toybox');
 const shell = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : '/bin/sh';
 for (const [name, uid, usb, exit, expected] of [
   ['USB enabled and control shell Root', '0', '1', 0, { usbDebugging: true, shellUid: 0 }],

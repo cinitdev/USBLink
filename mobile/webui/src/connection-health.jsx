@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Desktop24Regular, History24Regular, ShieldCheckmark24Regular } from '@fluentui/react-icons';
-import { rates, size, duration, peerQuality, eventLabels, reportText } from './connection-health-model.mjs';
+import { Desktop24Regular, History24Regular, ShieldCheckmark24Regular, ArrowDown20Regular, ArrowUp20Regular, MoreHorizontal24Regular } from '@fluentui/react-icons';
+import { Sheet } from './ui.jsx';
+import { rates, size, duration, peerPath, peerQuality, eventLabels, reportText } from './connection-health-model.mjs';
+import { ConnectionPathLabel } from './connection-path.jsx';
 
 function useVisible() {
   const [visible, setVisible] = useState(!document.hidden);
@@ -10,6 +12,7 @@ function useVisible() {
 export function ConnectionQuality({ status, stale, disabled, run }) {
   const visible = useVisible(), previous = useRef(new Map());
   const [speed, setSpeed] = useState({});
+  const [selected, setSelected] = useState(null);
   const sessions = status?.sessions || [], fresh = !stale && visible;
   useEffect(() => {
     if (!fresh) { previous.current.clear(); setSpeed({}); return; }
@@ -17,15 +20,23 @@ export function ConnectionQuality({ status, stale, disabled, run }) {
     for (const row of sessions) { values[row.id] = rates(previous.current.get(row.id), row, status?.sampleMs); next.set(row.id, { ...row, sampleMs: status?.sampleMs }); }
     previous.current = next; setSpeed(values);
   }, [status, fresh]);
-  return <><div className="section-heading"><h2>当前连接</h2><span>{stale ? '上次记录 · 待同步' : `${sessions.length} 个会话`}</span></div>
-    <section className="group connection-quality">{sessions.length ? sessions.map(session => {
-      const quality = peerQuality(status.mesh, session.peer, fresh), current = fresh ? speed[session.id] : null;
+  return <><p className="view-caption">{stale ? '显示上次连接，等待同步' : sessions.length ? '正在与这些电脑共享' : '电脑连接后，会显示在这里'}</p>
+    <section className="connection-quality">{sessions.length ? sessions.map(session => {
+      const path = peerPath(status.mesh, session.peer, fresh), quality = peerQuality(status.mesh, session.peer, fresh), current = fresh ? speed[session.id] : null;
       return <article className="quality-session" key={session.id}>
-        <div className="row"><span className="row-icon"><Desktop24Regular /></span><div className="row-content"><strong>{status.mesh?.peers?.find(peer => peer.ip === session.peer)?.name || session.peer || '远程电脑'}</strong><span>{fresh ? `${quality.path} · 已连接 ${duration(session.elapsedMs)}` : '状态待同步'}</span></div><button className="text-button danger" disabled={disabled} onClick={() => run('disconnect', { id: session.id }, '已断开指定会话。')}>断开</button></div>
-        <dl className="quality-metrics"><div><dt>手机接收</dt><dd>{current ? `${size(current.received)}/s` : '—'}</dd></div><div><dt>手机发送</dt><dd>{current ? `${size(current.sent)}/s` : '—'}</dd></div><div><dt>组网延迟</dt><dd>{quality.latency}</dd></div></dl>
-        <p className="quality-footnote">本次累计 {size(session.bytes)} · ADB 通道统计，含协议开销</p>
+        <header className="session-heading"><span className="computer-avatar"><Desktop24Regular /></span><div><h3>{status.mesh?.peers?.find(peer => peer.ip === session.peer)?.name || session.peer || '远程电脑'}</h3><p>{session.peer || '地址待确认'}</p></div><button className="icon-button" aria-label={`管理连接 ${session.peer}`} onClick={() => setSelected(session.id)}><MoreHorizontal24Regular /></button></header>
+        <div className="session-path"><ConnectionPathLabel path={path} /><span className="path-latency">延迟 {quality.latency}</span></div>
+        <div className="session-duration"><span>已连接</span><strong>{fresh ? duration(session.elapsedMs) : '—'}</strong></div>
+        <div className="transfer-strip"><div><ArrowDown20Regular /><span><small>手机接收</small><strong>{current ? `${size(current.received)}/s` : '—'}</strong></span></div><div><ArrowUp20Regular /><span><small>手机发送</small><strong>{current ? `${size(current.sent)}/s` : '—'}</strong></span></div></div>
+        <footer><span>累计 {size(session.bytes)}</span><button className="text-button danger" disabled={disabled} onClick={() => run('disconnect', { id: session.id }, '已断开指定会话。')}>断开</button></footer>
       </article>;
-    }) : <div className="empty-state"><Desktop24Regular /><strong>暂无远程会话</strong><p>电脑连接后显示路径、时长和传输速度。</p></div>}</section></>;
+    }) : <div className="empty-state"><Desktop24Regular /><strong>还没有电脑连接</strong><p>电脑加入同一网络后，选择这台手机并点击连接设备。</p></div>}</section>
+    <Sheet open={!!selected} title="连接详情" onClose={() => setSelected(null)}>{(() => {
+      const session = sessions.find(row => row.id === selected);
+      if (!session) return <p className="sheet-note">此会话已经结束。</p>;
+      const path = peerPath(status.mesh, session.peer, fresh), quality = peerQuality(status.mesh, session.peer, fresh);
+      return <><div className="connection-path-summary"><ConnectionPathLabel path={path} /><p>{path.detail}</p></div><div className="detail-pairs"><div><span>电脑地址</span><strong>{session.peer}</strong></div><div><span>网络延迟</span><strong>{quality.latency}</strong></div><div><span>连接时长</span><strong>{fresh ? duration(session.elapsedMs) : '待同步'}</strong></div><div><span>通道累计</span><strong>{size(session.bytes)}</strong></div></div><p className="sheet-note">显示手机发往这台电脑的当前路径，变化后自动更新。共享方式的设置不代表实际连接路径。</p><p className="sheet-note">这是 ADB 通道统计，包含协议开销；没有主动测速。</p><button className="danger-button full" disabled={disabled} onClick={async () => { if (await run('disconnect', { id: session.id }, '已断开指定会话。')) setSelected(null); }}>断开这台电脑</button></>;
+    })()}</Sheet></>;
 }
 
 export function ConnectionEventLog(props) {
@@ -70,7 +81,7 @@ function EventEntries({ client, summary, disabled }) {
     </section>;
 }
 
-export function DiagnosticsPanel({ client, disabled }) {
+export function DiagnosticsPanel({ client, disabled, embedded = false }) {
   const [report, setReport] = useState(null), [busy, setBusy] = useState(''), [message, setMessage] = useState(''), [fallback, setFallback] = useState(false);
   const alive = useRef(true), pending = useRef(false);useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const diagnose = async () => {
@@ -87,7 +98,7 @@ export function DiagnosticsPanel({ client, disabled }) {
     catch (cause) { if (alive.current) setMessage(cause.message); }
     finally { pending.current = false;if (alive.current) setBusy(''); }
   };
-  return <><div className="section-heading"><h2>连接诊断</h2><span>按需检查</span></div><section className="group diagnostics-panel"><div className="row"><span className="row-icon"><ShieldCheckmark24Regular /></span><div className="row-content"><strong>一键诊断</strong><span>检查网络、adbd 与共享服务</span></div><button className="secondary-button" disabled={!!busy || disabled} onClick={diagnose}>{busy === 'check' ? '检查中…' : report ? '重新诊断' : '开始诊断'}</button></div>
+  return <>{!embedded && <div className="section-heading"><h2>连接诊断</h2><span>按需检查</span></div>}<section className="group diagnostics-panel"><div className="row"><span className="row-icon"><ShieldCheckmark24Regular /></span><div className="row-content"><strong>一键诊断</strong><span>检查网络、adbd 与共享服务</span></div><button className="secondary-button" disabled={!!busy || disabled} onClick={diagnose}>{busy === 'check' ? '检查中…' : report ? '重新诊断' : '开始诊断'}</button></div>
     <p className="quality-footnote">只读取状态；检查过程中仍可切换页面。</p>
     {report && <><p className="quality-footnote">检查于 {new Date(report.generatedAt).toLocaleString('zh-CN')} · 此次结果不会自动刷新</p><div className="diagnostic-checks">{report.checks.map((row, index) => <div className="diagnostic-check" key={index}><div><strong>{row.title}</strong><p>{row.detail}</p></div><span className={`check-state ${row.state}`}>{{ pass: '正常', issue: '需处理', unknown: '待确认', info: '说明' }[row.state] || '待确认'}</span></div>)}</div><div className="button-row diagnostic-actions"><button className="secondary-button" disabled={!!busy} onClick={async () => { try { await navigator.clipboard.writeText(reportText(report)); setMessage('报告已复制'); } catch { setFallback(true); setMessage('当前宿主无法复制，可长按下方报告选择复制。'); } }}>复制报告</button><button className="secondary-button" disabled={!!busy || disabled} onClick={exportReport}>{busy === 'export' ? '保存中…' : '保存到下载目录'}</button></div><p className="quality-footnote">导出不含配对信息、网络地址、设备序列号及 ADB 命令内容。</p></>}
     {message && <p className="diagnostic-message" role="status">{message}</p>}

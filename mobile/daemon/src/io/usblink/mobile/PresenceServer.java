@@ -83,7 +83,7 @@ final class PresenceServer implements Closeable {
     }
     private void respond(Socket socket,Listener listener) {
         try {
-            socket.setSoTimeout(1500);DataInputStream in=new DataInputStream(new BufferedInputStream(socket.getInputStream()));
+            socket.setSoTimeout(1500);socket.setTcpNoDelay(true);DataInputStream in=new DataInputStream(new BufferedInputStream(socket.getInputStream()));
             byte[] magic=new byte[8],nonce=new byte[16],auth=new byte[32];
             in.readFully(magic);boolean usb=Arrays.equals(magic,EXPORT_MAGIC),info=Arrays.equals(magic,"USBLINK8".getBytes(StandardCharsets.US_ASCII));
             if(!usb && !info && !Arrays.equals(magic,MAGIC))return;

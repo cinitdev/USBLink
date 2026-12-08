@@ -9,7 +9,7 @@ const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bash=process.env.USBLINK_TEST_BASH || (process.platform==='win32'?'C:/Program Files/Git/bin/bash.exe':'bash');
 const posix=p=>process.platform==='win32'?p.replaceAll('\\','/').replace(/^([A-Za-z]):/,(_,d)=>'/'+d.toLowerCase()):p;
 const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";
-const source=await fs.readFile(path.join(root,'ksu/bin/mesh-run.sh'),'utf8');
+const source=await fs.readFile(path.join(root,'module/bin/mesh-run.sh'),'utf8');
 await fs.mkdir(path.join(root,'build'),{recursive:true});
 let checks=0;
 for(const scenario of ['ready','missing-parent','different-parent','replaced-parent','stopping']) {

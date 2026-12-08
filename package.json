@@ -1,16 +1,24 @@
 {
   "name": "usblink",
-  "version": "0.3.22",
+  "version": "0.3.27",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
-    "build": "vite build",
-    "test": "node --test src/*.test.mjs",
-    "preview": "vite preview --host 127.0.0.1",
-    "tauri": "tauri",
-    "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "dev": "vite --config desktop/vite.config.mjs --host 127.0.0.1",
+    "build": "vite build --config desktop/vite.config.mjs",
+    "test": "node --test desktop/tests/unit/*.test.mjs",
+    "preview": "vite preview --config desktop/vite.config.mjs --host 127.0.0.1",
+    "tauri": "cd desktop && tauri",
+    "tauri:dev": "cd desktop && tauri dev",
+    "tauri:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1",
+    "installer:package": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -PackageOnly",
+    "installer:check": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -CheckOnly",
+    "test:installer-artifacts": "powershell -NoProfile -ExecutionPolicy Bypass -File desktop/tests/installer-artifacts.ps1",
+    "mobile:dev": "vite --config mobile/webui/vite.config.mjs",
+    "mobile:webui:build": "vite build --config mobile/webui/vite.config.mjs",
+    "mobile:webui:test": "node --test mobile/webui/tests/*.test.mjs",
+    "mobile:build": "powershell -NoProfile -ExecutionPolicy Bypass -File mobile/scripts/build.ps1 -UsbAdb",
+    "mobile:build:tcp": "powershell -NoProfile -ExecutionPolicy Bypass -File mobile/scripts/build.ps1"
   },
   "dependencies": {
     "@fluentui/react-icons": "^2.0.306",

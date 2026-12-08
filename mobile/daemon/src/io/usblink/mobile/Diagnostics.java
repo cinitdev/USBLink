@@ -23,7 +23,9 @@ final class Diagnostics {
             long age=System.currentTimeMillis()-number(mesh.get("observedAt"));
             boolean fresh=number(mesh.get("observedAt"))>0 && age>=0 && age<=15000 && !yes(mesh,"statusDegraded");
             check(checks,"设备网络",!yes(mesh,"configured")?"issue":!fresh?"unknown":yes(mesh,"running")?"pass":"issue",
-                !yes(mesh,"configured")?"请先创建或加入设备网络":!fresh?"网络观察已过期或尚未完成，不能确认远端路径":yes(mesh,"running")?"虚拟网络已就绪，中继握手成功":"中继尚未就绪，请检查网络及中继设置");
+                !yes(mesh,"configured")?"请先创建或加入设备网络":!fresh?"网络观察已过期或尚未完成，不能确认远端路径":yes(mesh,"running")?
+                    ("lan".equals(mesh.get("sharingMode"))?"仅局域网模式，本地虚拟网络已就绪，公网中继未启用":yes(mesh,"relayConnected")?"虚拟网络已就绪，公共中继已连接":"虚拟网络已就绪；公共中继未连接，已就绪的局域网通道仍可用"):
+                    "本机网络尚未就绪，请检查共享开关及网络状态");
             check(checks,"共享服务",yes(sharing,"active")&&yes(debug,"enabled")?"pass":"issue",yes(sharing,"active")&&yes(debug,"enabled")?"最近状态确认共享监听与调试通道就绪":"共享尚未就绪，请查看首页状态及连接事件");
         }
         Map<String,Object> presence=object(snapshot.get("appSession"));

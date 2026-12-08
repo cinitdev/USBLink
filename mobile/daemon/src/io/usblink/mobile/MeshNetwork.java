@@ -16,4 +16,7 @@ public interface MeshNetwork {
     default String unavailableReason(){return "network_unavailable";}
     String relay();
     byte[] presenceKey() throws IOException;
+    default String sharingMode(){return "auto";}
+    default void setSharingMode(String value)throws IOException {throw new IOException("当前模块不支持切换共享方式");}
+    default boolean allowsPeer(String address){return true;}
 }

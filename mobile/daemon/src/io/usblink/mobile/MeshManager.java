@@ -24,6 +24,7 @@ import java.util.concurrent.TimeUnit;
 /** Owns one EasyTier child; never manages adbd or changes Android debugging settings. */
 public final class MeshManager implements MeshNetwork {
     private static final String RPC="127.0.0.1:15891";
+    private static final boolean LATENCY_FIRST=false;
     private final Path state,module;
     private final String hostname;
     interface CommandRunner {String run(int timeout,String... args) throws IOException;}
@@ -37,6 +38,7 @@ public final class MeshManager implements MeshNetwork {
     private final CommandRunner runner;
     private final InterfaceProbe interfaceProbe;
     private final ProcessStarter processStarter;
+    private final LocalDiscovery lan;
     private MeshProfile profile;
     private Process process;
     private String ip,problem="尚未创建或加入加密连接",route;
@@ -48,6 +50,14 @@ public final class MeshManager implements MeshNetwork {
     private long retryAt,startedAt;
     private long observedAt;
     private int delaySeconds=2;
+    private volatile SharingMode sharingMode=SharingMode.AUTO;
+    private static final class PathObservation {
+        final Map<String,String> routes;final long at=System.nanoTime();
+        PathObservation(Map<String,String> routes){this.routes=Collections.unmodifiableMap(new java.util.HashMap<>(routes));}
+    }
+    private volatile PathObservation pathObservation;
+    private volatile boolean modeBlocked;
+    private List<String> listenerAddresses=Collections.emptyList();
     public MeshManager(Path stateDir,Path moduleDir) throws IOException {
         this(stateDir,moduleDir,MeshManager::runCommand);
     }
@@ -58,17 +68,23 @@ public final class MeshManager implements MeshNetwork {
         this(stateDir,moduleDir,runner,"USBLink-Android");
     }
     private MeshManager(Path stateDir,Path moduleDir,CommandRunner runner,String hostname) throws IOException {
-        this(stateDir,moduleDir,runner,hostname,MeshManager::readInterface,MeshManager::startProcess);
+        this(stateDir,moduleDir,runner,hostname,MeshManager::readInterface,MeshManager::startProcess,new LanDiscovery());
     }
     MeshManager(Path stateDir,Path moduleDir,CommandRunner runner,InterfaceProbe probe,ProcessStarter starter) throws IOException {
-        this(stateDir,moduleDir,runner,"USBLink-Android",probe,starter);
+        this(stateDir,moduleDir,runner,"USBLink-Android",probe,starter,null);
     }
-    private MeshManager(Path stateDir,Path moduleDir,CommandRunner runner,String hostname,InterfaceProbe probe,ProcessStarter starter) throws IOException {
+    MeshManager(Path stateDir,Path moduleDir,CommandRunner runner,String hostname,InterfaceProbe probe,ProcessStarter starter,LocalDiscovery discovery) throws IOException {
         this.runner=runner;this.interfaceProbe=probe;this.processStarter=starter;
+        this.lan=discovery;
         String name=DeviceNames.clean(hostname);this.hostname=name.isEmpty()?"USBLink-Android":name;
         state=stateDir;module=moduleDir;
         Files.createDirectories(state);
         privateMode(state,true);
+        Path modeFile=StateLayout.file(state,"network-mode.json");
+        if(Files.exists(modeFile)){
+            if(Files.size(modeFile)>256)throw new IOException("共享方式配置无效");
+            sharingMode=SharingMode.parse(Json.object(Json.parse(new String(Files.readAllBytes(modeFile),StandardCharsets.UTF_8))).get("mode"));
+        }
         Path saved=StateLayout.file(state,"mesh.json");
         if(Files.exists(saved)) {
             if(Files.size(saved)>4096)throw new IOException("网络配置文件无效");
@@ -78,9 +94,24 @@ public final class MeshManager implements MeshNetwork {
         }
     }
     @Override public synchronized Map<String,Object> status() {
-        return Json.map("configured",profile!=null,"running",ip!=null && relayConnected,"paused",!enabled,"localIp",ip,
+        return Json.map("configured",profile!=null,"running",ip!=null && !statusDegraded,"relayConnected",relayConnected,"paused",!enabled,"localIp",ip,
             "networkName",profile==null?null:profile.name,"relay",relay(),"peers",new ArrayList<>(peers),
-            "problem",problem,"statusDegraded",statusDegraded,"observedAt",observedAt,"unavailableReason",ip==null?unavailableReason:null);
+            "problem",problem,"lan",lan==null?null:lan.status(),"sharingMode",sharingMode.value,"modeBlocked",modeBlocked,"statusDegraded",statusDegraded,"observedAt",observedAt,"unavailableReason",ip==null?unavailableReason:null);
+    }
+    @Override public String sharingMode(){return sharingMode.value;}
+    @Override public boolean allowsPeer(String address){
+        PathObservation observation=pathObservation;
+        return !modeBlocked && (sharingMode==SharingMode.AUTO || observation!=null && System.nanoTime()-observation.at<15_000_000_000L && "lan".equals(observation.routes.get(address)));
+    }
+    @Override public synchronized void setSharingMode(String value)throws IOException {
+        SharingMode next=SharingMode.parse(value);
+        if(next==sharingMode && !modeBlocked)return;
+        boolean resume=enabled;
+        // Save intent first. A failed stop must never resume the previous, wider scope.
+        writePrivate(StateLayout.file(state,"network-mode.json"),Json.stringify(Json.map("mode",next.value)));
+        modeBlocked=true;sharingMode=next;stop();
+        if(process!=null && process.isAlive() || route!=null)throw new IOException("旧网络尚未停止，共享方式已保存，请重试切换");
+        modeBlocked=false;enabled=resume;retryAt=0;delaySeconds=2;problem=resume?"正在按新的共享方式准备网络":null;
     }
     @Override public synchronized String create() throws IOException {replace(MeshProfile.create());return profile.encode();}
     @Override public synchronized void join(String code) throws IOException {replace(MeshProfile.decode(code));}
@@ -102,7 +133,7 @@ public final class MeshManager implements MeshNetwork {
     @Override public synchronized void setEnabled(boolean next) throws IOException {
         if(next) {
             if(leaveRequested)throw new IOException("退出网络尚未完成，请先完成清理");
-            if(!enabled){enabled=true;retryAt=0;delaySeconds=2;problem=profile==null?"请先创建或加入设备网络":"正在启动加密网络";}
+            if(!enabled && !modeBlocked){enabled=true;retryAt=0;delaySeconds=2;problem=profile==null?"请先创建或加入设备网络":"正在启动加密网络";}
         } else {
             stop();
             if(process!=null && process.isAlive())throw new IOException(problem);
@@ -125,7 +156,19 @@ public final class MeshManager implements MeshNetwork {
     @Override public synchronized void tick() throws IOException {
         // A failed exit is a cleanup request, never permission to restart the old mesh.
         if(leaveRequested) {finishLeave();return;}
-        if(!enabled || profile==null)return;
+        if(!enabled || profile==null || modeBlocked)return;
+        List<LanDiscovery.Subnet> networks;
+        try{networks=lan==null?Collections.emptyList():lan.networks();}
+        catch(IOException e){
+            if(sharingMode==SharingMode.LAN){stop();enabled=true;problem="局域网接口暂时无法确认，等待重新检测";return;}
+            networks=Collections.emptyList();
+        }
+        List<String> addresses=new ArrayList<>();
+        for(LanDiscovery.Subnet net:networks)addresses.add(InetAddress.getByAddress(net.address).getHostAddress());
+        Collections.sort(addresses);
+        if(sharingMode==SharingMode.LAN && process!=null && process.isAlive() && !addresses.equals(listenerAddresses)){
+            stop();if(process!=null || route!=null){modeBlocked=true;throw new IOException("局域网接口变化后旧网络未能停止，请重试切换共享方式");}enabled=true;
+        }
         long now=System.nanoTime()/1_000_000;
         if(process==null || !process.isAlive()) {
             unavailable("network_process_exited","加密网络进程已退出，正在等待恢复");
@@ -133,11 +176,16 @@ public final class MeshManager implements MeshNetwork {
             if(process!=null) {process=null;retryAt=now+delaySeconds*1000L;delaySeconds=Math.min(60,delaySeconds*2);problem="加密网络进程已退出，正在等待恢复";}
             if(now<retryAt)return;
             try {
-                writePrivate(StateLayout.file(state,"mesh.toml"),toml(profile,hostname));
-                process=processStarter.start(module);startedAt=now;problem="正在连接公共中继";
+                if(sharingMode==SharingMode.LAN && addresses.isEmpty()){problem="等待 Wi-Fi、热点或以太网连接";return;}
+                writePrivate(StateLayout.file(state,"mesh.toml"),toml(profile,hostname,sharingMode,addresses));
+                process=processStarter.start(module);startedAt=now;problem="正在准备设备网络与局域网发现";
+                listenerAddresses=addresses;
+                if(lan!=null)lan.configure(profile,null);
             }catch(IOException e) {retryAt=now+delaySeconds*1000L;delaySeconds=Math.min(60,delaySeconds*2);throw new IOException("加密网络启动失败，请检查模块组件和 Root 权限");}
             return;
         }
+        // Discovery bootstraps the mesh; it cannot depend on DHCP/RPC readiness.
+        if(lan!=null)lan.configure(profile,ip);
         String candidate=null;boolean handshake=false,observed=false;List<Object> fresh=new ArrayList<>();
         try {
             String text=command(3000,module.resolve("bin/easytier-cli").toString(),"-p",RPC,"-o","json","peer","list");
@@ -155,7 +203,7 @@ public final class MeshManager implements MeshNetwork {
                     continue;
                 }
                 if(name.toLowerCase(java.util.Locale.ROOT).startsWith("publicserver")) {handshake=true;continue;}
-                if(validIpv4(address))fresh.add(Json.map("name",name,"ip",address,"latency",latency(string(item,"lat_ms")),"path",path(cost)));
+                if(validIpv4(address))fresh.add(Json.map("name",name,"ip",address,"peerId",string(item,"id"),"latency",latency(string(item,"lat_ms")),"path","unknown"));
             }
             observed=candidate!=null;
         }catch(IOException|IllegalArgumentException e) {
@@ -188,14 +236,34 @@ public final class MeshManager implements MeshNetwork {
                 unavailable("network_interface_lost","设备网络接口已断开或重建，共享已暂停");return;
             }
         }catch(IOException e){unavailable("network_interface_lost","无法读取设备网络接口，共享已暂停");return;}
+        if(observed && !fresh.isEmpty() && lan!=null){
+            try {
+                Object detail=Json.parse(command(1500,module.resolve("bin/easytier-cli").toString(),"-p",RPC,"-o","json","-v","peer","list"));
+                Map<String,String> paths=MeshPaths.observe(detail,networks,LATENCY_FIRST),identities=MeshPaths.identities(detail);
+                paths.keySet().removeIf(peer->fresh.stream().noneMatch(value->{Map<String,Object> row=Json.object(value);return peer.equals(row.get("ip")) && identities.get(peer)!=null && identities.get(peer).equals(row.get("peerId"));}));
+                pathObservation=new PathObservation(paths);
+                for(Object value:fresh){Map<String,Object> row=Json.object(value);row.put("path",paths.getOrDefault(String.valueOf(row.get("ip")),"unknown"));}
+            }catch(IOException|IllegalArgumentException ignored){
+                // A failed query cannot extend the short admission lease or
+                // redraw old paths as current. Interface loss still revokes it.
+            }
+        }else if(observed){pathObservation=null;}
+        // The optional path query is another blocking observation boundary.
+        // Recheck the owned transport before publishing readiness after it.
+        InterfaceState afterPaths;
+        try{afterPaths=interfaceProbe.read();}catch(IOException e){unavailable("network_interface_lost","无法读取设备网络接口，共享已暂停");return;}
+        if(!process.isAlive()){unavailable("network_process_exited","加密网络进程已退出，共享已暂停");return;}
+        if(afterPaths==null || afterPaths.index!=link.index || !afterPaths.has(address)){unavailable("network_interface_lost","设备网络接口或地址已变化，共享已暂停");return;}
         ip=address;interfaceIndex=link.index;statusDegraded=!observed;
         if(observed)observedAt=System.currentTimeMillis();
         peers=observed?fresh:Collections.emptyList();relayConnected=observed && handshake;
-        problem=!observed?"网络状态查询暂不可用；本机接口与路由正常，共享保持运行":
-            handshake?null:now-startedAt>20000?"公共中继尚未连接，请检查网络或更换中继":"正在连接公共中继";
+        problem=!observed?"网络状态查询暂不可用；本机接口与路由正常，共享保持运行":null;
+        if(lan!=null)lan.configure(profile,address);
         if(now-startedAt>60000)delaySeconds=2;
     }
     private void unavailable(String reason,String message) {
+        if(lan!=null && (!enabled || process==null || !process.isAlive()))lan.close();
+        pathObservation=null;
         ip=null;interfaceIndex=0;relayConnected=false;statusDegraded=false;peers=Collections.emptyList();
         unavailableReason=reason;problem=message;
     }
@@ -219,13 +287,20 @@ public final class MeshManager implements MeshNetwork {
         return toml(profile,"USBLink-Android");
     }
     static String toml(MeshProfile profile,String hostname) {
+        return toml(profile,hostname,SharingMode.AUTO,Collections.emptyList());
+    }
+    static String toml(MeshProfile profile,String hostname,SharingMode mode,List<String> addresses) {
         String name=DeviceNames.clean(hostname);if(name.isEmpty())name="USBLink-Android";
+        List<String> listeners=new ArrayList<>();
+        if(mode==SharingMode.LAN){for(String address:addresses)if(validIpv4(address))listeners.add("tcp://"+address+":11010");}
+        else {listeners.add("tcp://0.0.0.0:11010");listeners.add("udp://0.0.0.0:11010");}
         return "instance_name = \"usblink-mobile\"\nhostname = "+Json.stringify(name)+"\ndhcp = true\n"+
-            "listeners = [\"tcp://0.0.0.0:11010\", \"udp://0.0.0.0:11010\"]\n"+
+            "listeners = "+Json.stringify(listeners)+"\n"+(mode==SharingMode.LAN?"stun_servers = []\nstun_servers_v6 = []\n":"")+
             "tcp_whitelist = [\""+(TransportFactory.USB?"3240-3241":"3241-3242")+"\"]\n"+
             "[network_identity]\nnetwork_name = \""+profile.name+"\"\nnetwork_secret = \""+profile.secret+"\"\n"+
-            "[[peer]]\nuri = \""+profile.relay+"\"\n[[peer]]\nuri = \""+MeshProfile.FALLBACK_RELAY+"\"\n"+
-            "[flags]\nforeign_network_whitelist = \""+profile.name+"\"\n";
+            (mode==SharingMode.LAN?"":"[[peer]]\nuri = \""+profile.relay+"\"\n[[peer]]\nuri = \""+MeshProfile.FALLBACK_RELAY+"\"\n")+
+            "[flags]\nlatency_first = "+LATENCY_FIRST+"\nrelay_network_whitelist = \""+profile.name+"\"\n"+
+            (mode==SharingMode.LAN?"disable_p2p = true\np2p_only = true\ndisable_tcp_hole_punching = true\ndisable_udp_hole_punching = true\ndisable_sym_hole_punching = true\ndisable_upnp = true\ndisable_relay_data = true\n":"");
     }
     void ensureRoute(String address) throws IOException {
         String prefix=matchingRoute(readRouteState("route","show","dev","usblink0"),address);

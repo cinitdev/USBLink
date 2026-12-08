@@ -15,7 +15,7 @@ const temp=await fs.mkdtemp(path.join(root,'build','script-test-'));
 const dir=posix(temp);
 await fs.mkdir(path.join(temp,'state'));
 await fs.mkdir(path.join(temp,'proc'));
-let common=await fs.readFile(path.join(root,'ksu/bin/common.sh'),'utf8');
+let common=await fs.readFile(path.join(root,'module/bin/common.sh'),'utf8');
 common=common.replace('STATE=/data/adb/usblink','STATE='+quote(dir+'/state'))
   .replaceAll('/proc/',dir+'/proc/').replaceAll('/system/bin/iptables',dir+'/iptables').replaceAll('/system/bin/ip ',dir+'/ip ')
   .replace('/system/bin/app_process / --nice-name=usblink-restore',quote(dir+'/app-process')+' / --nice-name=usblink-restore');
@@ -226,7 +226,7 @@ echo "PASS: $checks module lifecycle checks"
 `.replace('SOURCE_FILE',quote(dir+'/common.sh')).replace('FIXTURE_DIR',quote(dir));
 await fs.writeFile(path.join(temp,'test.sh'),harness);
 for(const name of ['common.sh','supervise.sh','stop.sh']) {
-  const syntax=spawnSync(bash,['--noprofile','--norc','-n',posix(path.join(root,'ksu/bin',name))],{encoding:'utf8'});
+  const syntax=spawnSync(bash,['--noprofile','--norc','-n',posix(path.join(root,'module/bin',name))],{encoding:'utf8'});
   assert.equal(syntax.status,0,syntax.stderr || `Shell syntax: ${name}`);
 }
 const run=spawnSync(bash,['--noprofile','--norc',posix(path.join(temp,'test.sh'))],{encoding:'utf8',timeout:15000});

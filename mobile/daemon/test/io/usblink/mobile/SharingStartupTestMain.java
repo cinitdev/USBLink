@@ -7,7 +7,7 @@ import java.util.Map;
 public final class SharingStartupTestMain {
     private static int checks;
     public static void main(String[] args)throws Exception {
-        readiness(); persistedOn(); cancelledStartup(); unstableSystem();
+        readiness(); persistedOn(); preparationOverlapsNetwork(); cancelledStartup(); unstableSystem();
         System.out.println("PASS: "+checks+" reboot sharing startup checks");
     }
     private static void check(boolean yes,String message){checks++;if(!yes)throw new AssertionError(message);}
@@ -55,6 +55,17 @@ public final class SharingStartupTestMain {
             phone.protectedPort=false;c.tick();
             check(state(c).equals("error") && !proxy.active("adb") && enabled(c),"Genuine missing protection still revokes sharing without falsifying preference");
             phone.protectedPort=true;c.tick();check(phone.starts==1 && !proxy.active("adb"),"Real failure is not hidden by an automatic retry");
+        }
+    }
+    private static void preparationOverlapsNetwork()throws Exception {
+        SharingStore store=new SharingStore(Files.createTempDirectory("usblink-parallel-startup-"),3);store.save(true);
+        Phone phone=new Phone();phone.system.boot=true;TestMain.FakeMesh mesh=new TestMain.FakeMesh();
+        try(ProxyPool proxy=new ProxyPool();Controller c=new Controller(phone,mesh,store,proxy,0)) {
+            c.tick();phone.system.now=6000;c.tick();
+            check(phone.starts==0 && !proxy.active("adb"),"Preparation without a network is observational only");
+            phone.system.now=10000;mesh.ip="127.0.0.1";c.tick();
+            check(state(c).equals("sharing") && phone.starts==1,"Ready local network must not start another full system-protection delay");
+            check(proxy.active("adb"),"Local sharing starts without any relay handshake");
         }
     }
     private static void cancelledStartup()throws Exception {

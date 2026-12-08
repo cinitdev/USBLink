@@ -13,7 +13,7 @@ const posix = value => process.platform === 'win32'
   ? value.replaceAll('\\', '/').replace(/^([A-Za-z]):/, (_, drive) => '/' + drive.toLowerCase())
   : value;
 const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
-const original = (await fs.readFile(path.join(root, 'ksu/action.sh'), 'utf8')).replaceAll('\r\n', '\n');
+const original = (await fs.readFile(path.join(root, 'module/action.sh'), 'utf8')).replaceAll('\r\n', '\n');
 const startupCommand = '/system/bin/sh "$MODDIR/bin/supervise.sh" "$MODDIR" >/dev/null 2>&1 &';
 assert.equal(original.split(startupCommand).length, 2, 'The real supervisor launch must be replaced exactly once before executing a fixture');
 assert.ok(original.includes('state_live startup.error'), 'Startup errors use the resolved state path');

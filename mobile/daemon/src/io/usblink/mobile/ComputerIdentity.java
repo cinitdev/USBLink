@@ -22,7 +22,7 @@ final class ComputerIdentity {
         if(key==null || key.length!=32)return null;
         try(Socket socket=new Socket()) {
             socket.bind(new InetSocketAddress(connection.getLocalAddress(),0));
-            socket.connect(new InetSocketAddress(connection.getInetAddress(),3241),900);socket.setSoTimeout(1500);
+            socket.connect(new InetSocketAddress(connection.getInetAddress(),3241),900);socket.setSoTimeout(1500);socket.setTcpNoDelay(true);
             byte[] nonce=new byte[16];RANDOM.nextBytes(nonce);
             byte[] ports=ByteBuffer.allocate(4).putShort((short)connection.getPort()).putShort((short)connection.getLocalPort()).array();
             DataOutputStream out=new DataOutputStream(socket.getOutputStream());

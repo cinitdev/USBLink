@@ -41,6 +41,9 @@ public final class ConnectionHealthTestMain {
         String text=Diagnostics.text(report);
         check(!text.contains("SECRET")&&!text.contains("10.0.0.2") && text.contains("电脑 1"),"report allow-list removes secrets and address");
         check(((List<?>)report.get("checks")).stream().anyMatch(value->{Map<String,Object> row=Json.object(value);return row.get("title").equals("设备网络")&&row.get("state").equals("unknown");}),"stale network is not successful diagnosis");
+        Map<String,Object> localNetwork=Json.object(snapshot.get("mesh"));localNetwork.put("observedAt",System.currentTimeMillis());localNetwork.put("relayConnected",false);
+        String offline=Diagnostics.text(Diagnostics.report(snapshot,Json.map(),Json.map()));
+        check(offline.contains("公共中继未连接") && !offline.contains("握手成功"),"Offline network never invents a public relay handshake");
         AdbdRootControllerTestMain.Phone phone=new AdbdRootControllerTestMain.Phone();TestMain.FakeMesh mesh=new TestMain.FakeMesh();
         AdbdRootControllerTestMain.Transport transport=new AdbdRootControllerTestMain.Transport();
         try(Controller controller=new Controller(phone,mesh,new SharingStore(dir,3),transport,0)) {

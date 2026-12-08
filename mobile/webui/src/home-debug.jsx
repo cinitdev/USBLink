@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { UsbPlug24Regular, ShieldCheckmark24Regular, ArrowSync20Regular, ChevronRight20Regular, Info20Regular } from '@fluentui/react-icons';
+import { UsbPlug24Regular, ShieldCheckmark24Regular, ArrowSync20Regular, ChevronRight20Regular } from '@fluentui/react-icons';
 import { createStatusPolling } from './request-flow.mjs';
 
 export function HomeDebugControls({ client, disabled, busy, run, onUsbDebugging, children }) {
@@ -73,7 +73,6 @@ export function HomeDebugControls({ client, disabled, busy, run, onUsbDebugging,
       {observation.error && <div className="access-problem"><p className="field-error" role="status">{observation.error}</p></div>}
       {observation.confirmed && (value?.usbDebugging === null || value?.shellUid === null) && <div className="access-problem"><p className="quiet-note">系统未返回完整检测结果，请检查 WebUI 宿主的 Root 授权后重新检测。</p></div>}
     </section>
-    <p className="quiet-note"><Info20Regular /><span>开启共享需要先开启 USB 调试。Shell Root 显示的是本机 WebUI 的控制权限。</span></p>
-    <details className="access-explainer"><summary>Shell Root 权限说明</summary><p>此处检测模块 WebUI 执行控制命令的实际权限，由 Magisk / APatch / KernelSU 授权，不代表远程 ADB 已获得 Root。检测只在首页可见时进行，每 15 秒更新，返回页面立即检测。</p></details>
+    <details className="access-explainer"><summary>USB 调试与 Shell Root 说明</summary><p>开启共享需要先开启 USB 调试。Shell Root 是 WebUI 执行控制命令的实际权限，由 Magisk / APatch / KernelSU 授权，不代表远程 ADB 已获得 Root。检测只在首页可见时进行，每 15 秒更新，返回页面立即检测。</p></details>
   </>;
 }

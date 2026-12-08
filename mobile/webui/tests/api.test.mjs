@@ -22,6 +22,14 @@ test('ordinary browser cannot control service or pretend success', async () => {
   await assert.rejects(createClient({ scope: {}, networkPreview: 'degraded' }).request('status'), /普通浏览器无法控制/);
 });
 
+test('sharing mode uses the existing native command channel with exact arguments', () => {
+  for(const mode of ['auto','lan']) {
+    const command=makeCommand('set-sharing-mode',{mode});
+    const encoded=command.match(/set-sharing-mode '([A-Za-z0-9+/=]+)'$/)?.[1];
+    assert.deepEqual(JSON.parse(Buffer.from(encoded,'base64').toString('utf8')),{mode});
+  }
+});
+
 test('degraded network observations are distinct from active sharing and cannot undo explicit off', async () => {
   const client = createClient({ preview: true, usbPreview: true, networkPreview: 'degraded' });
   await client.request('create-mesh');
@@ -236,4 +244,18 @@ test('saved preview network stays offline until sharing, retaining pairing acros
   status = await client.request('set-sharing', { enabled: true });
   assert.equal(status.mesh.running, true);
   assert.equal((await client.request('pairing-code')).code, code);
+});
+
+test('LAN preview keeps sharing ready without a relay and stops discovery on explicit off', async () => {
+  const client = createClient({ preview: true, usbPreview: true, networkPreview: 'lan', scope: {} });
+  await client.request('create-mesh');
+  const before = (await client.request('pairing-code')).code;
+  let status = await client.request('set-sharing', { enabled: true });
+  assert.equal(status.mesh.running, true);
+  assert.equal(status.mesh.relayConnected, false);
+  assert.equal(status.mesh.lan.listening, true);
+  assert.equal(status.sharing.active, true);
+  status = await client.request('set-sharing', { enabled: false });
+  assert.equal(status.mesh.lan.listening, false);
+  assert.equal((await client.request('pairing-code')).code, before);
 });

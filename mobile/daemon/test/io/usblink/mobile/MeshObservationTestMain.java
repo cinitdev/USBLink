@@ -28,7 +28,7 @@ public final class MeshObservationTestMain {
             f.rpc="ok";f.mesh.tick();
             check(Boolean.TRUE.equals(f.mesh.status().get("running")) && Boolean.FALSE.equals(f.mesh.status().get("statusDegraded")),"Fresh metadata clears the degraded state");
             f.rpc="no-relay";f.mesh.tick();
-            check(Fixture.IP.equals(f.mesh.localIp()) && Boolean.FALSE.equals(f.mesh.status().get("running")),"Relay loss alone does not revoke a live direct transport or claim relay success");
+            check(Fixture.IP.equals(f.mesh.localIp()) && Boolean.TRUE.equals(f.mesh.status().get("running")) && Boolean.FALSE.equals(f.mesh.status().get("relayConnected")),"Relay loss preserves a verified local network without claiming relay success");
             f.rpc="timeout";f.rule="";f.mesh.tick();
             check(Fixture.IP.equals(f.mesh.localIp()) && f.added==2,"Independent route reconciliation still restores an Android-removed rule");
             f.mesh.setEnabled(false);int calls=f.calls;
@@ -38,6 +38,11 @@ public final class MeshObservationTestMain {
         }
     }
     private static void initialObservation()throws Exception {
+        try(Fixture f=new Fixture()) {
+            f.rpc="no-relay";f.start();f.mesh.tick();
+            check(Fixture.IP.equals(f.mesh.localIp()) && Boolean.TRUE.equals(f.mesh.status().get("running")),"Cold start without a relay accepts a verified local interface and route");
+            check(Boolean.FALSE.equals(f.mesh.status().get("relayConnected")) && f.mesh.status().get("problem")==null,"Offline local readiness never invents a relay handshake");
+        }
         try(Fixture f=new Fixture()) {
             f.rpc="timeout";f.start();f.mesh.tick();
             check(f.mesh.localIp()==null,"A live interface alone cannot establish an unknown initial address");
@@ -109,8 +114,9 @@ public final class MeshObservationTestMain {
         static final String IP="10.126.126.2";
         final Path dir;final MeshManager mesh;final Child child=new Child();
         MeshManager.InterfaceState link=new MeshManager.InterfaceState(7,true,List.of(IP));
-        String rpc="ok",rule="",race="";int starts,added,calls,routeFailures,ruleFailures,emptyRoutes;boolean probeError,routeError,addErrorAfterCommit;
-        Fixture()throws IOException {dir=Files.createTempDirectory("usblink-mesh-observation-");mesh=new MeshManager(dir,dir,this,this,this);mesh.create();}
+        String rpc="ok",rule="",race="",details="[]";int starts,added,calls,routeFailures,ruleFailures,emptyRoutes;boolean probeError,routeError,addErrorAfterCommit;
+        Fixture()throws IOException {this(null);}
+        Fixture(LocalDiscovery discovery)throws IOException {dir=Files.createTempDirectory("usblink-mesh-observation-");mesh=new MeshManager(dir,dir,this,"USBLink-Test",this,this,discovery);mesh.create();}
         void start()throws IOException{mesh.setEnabled(true);mesh.tick();}
         void ready()throws IOException{start();mesh.tick();check(IP.equals(mesh.localIp()),"Fixture starts with a verified owned mesh");}
         public Process start(Path module){starts++;child.alive=true;return child;}
@@ -118,13 +124,14 @@ public final class MeshObservationTestMain {
         public String run(int timeout,String... args)throws IOException {
             calls++;
             if(args[0].endsWith("easytier-cli")) {
+                if(Arrays.asList(args).contains("-v"))return details;
                 if(race.equals("rpc-exit"))child.alive=false;
                 if(rpc.equals("timeout"))throw new IOException("fixture RPC timeout");
                 if(rpc.equals("malformed"))return "{";
                 if(rpc.equals("incomplete"))return "[]";
                 if(rpc.equals("wrong-shape"))return "{\"result\":{}}";
                 List<Object> peers=new ArrayList<>();peers.add(Json.map("ipv4",IP,"hostname","Test phone","cost","Local"));
-                peers.add(Json.map("ipv4","10.126.126.9","hostname","Test PC","cost",1));
+                peers.add(Json.map("ipv4","10.126.126.9","hostname","Test PC","id","9","cost",1));
                 if(!rpc.equals("no-relay"))peers.add(Json.map("hostname","PublicServer-test","cost",1));
                 return Json.stringify(peers);
             }
@@ -157,12 +164,13 @@ public final class MeshObservationTestMain {
             Files.delete(dir);
         }
     }
-    private static final class Child extends Process {
-        boolean alive=true;
+    static final class Child extends Process {
+        boolean alive=true,refuseStop;
         public OutputStream getOutputStream(){return new ByteArrayOutputStream();}
         public InputStream getInputStream(){return new ByteArrayInputStream(new byte[0]);}
         public InputStream getErrorStream(){return new ByteArrayInputStream(new byte[0]);}
         public int waitFor(){alive=false;return 0;}public int exitValue(){if(alive)throw new IllegalThreadStateException();return 0;}
-        public void destroy(){alive=false;}public boolean isAlive(){return alive;}
+        public boolean waitFor(long timeout,java.util.concurrent.TimeUnit unit){return !alive;}
+        public void destroy(){if(!refuseStop)alive=false;}public boolean isAlive(){return alive;}
     }
 }

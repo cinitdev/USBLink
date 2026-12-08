@@ -13,7 +13,7 @@ const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";
 await fs.mkdir(path.join(root,'build'),{recursive:true});
 const temp=await fs.mkdtemp(path.join(root,'build','organize-test-'));
 const dir=posix(temp);
-await fs.writeFile(path.join(temp,'common.sh'),(await fs.readFile(path.join(root,'ksu/bin/common.sh'),'utf8')).replace('STATE=/data/adb/usblink','STATE='+quote(dir+'/state')));
+await fs.writeFile(path.join(temp,'common.sh'),(await fs.readFile(path.join(root,'module/bin/common.sh'),'utf8')).replace('STATE=/data/adb/usblink','STATE='+quote(dir+'/state')));
 const script=String.raw`#!/bin/bash
 . COMMON
 checks=0

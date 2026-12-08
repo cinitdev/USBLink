@@ -26,8 +26,9 @@ function Invoke-Checked([string]$Program, [string[]]$Arguments) {
 }
 $Sources = @(Get-ChildItem (Join-Path $MobileRoot 'daemon/src') -Recurse -Filter '*.java' | ForEach-Object { $_.FullName })
 if ($UsbAdb) {
-  $Sources = @($Sources | Where-Object { [IO.Path]::GetFileName($_) -ne 'TransportFactory.java' })
-  $Sources += @(Get-ChildItem (Join-Path $MobileRoot 'experimental/usbip/src'), (Join-Path $MobileRoot 'experimental/usbip/module') -Recurse -Filter '*.java' | ForEach-Object { $_.FullName })
+  $Sources += @(Get-ChildItem (Join-Path $MobileRoot 'transport/usb/src') -Recurse -Filter '*.java' | ForEach-Object { $_.FullName })
+} else {
+  $Sources += @(Get-ChildItem (Join-Path $MobileRoot 'transport/tcp/src') -Recurse -Filter '*.java' | ForEach-Object { $_.FullName })
 }
 if (-not $SkipTests) {
   Invoke-Checked 'node' @((Join-Path $MobileRoot 'tests/root-managers.mjs'))
@@ -37,11 +38,13 @@ if (-not $SkipTests) {
   $TestLibraries = & (Join-Path $PSScriptRoot 'history-test-libs.ps1')
   $TestClasspath = $TestClasses + [IO.Path]::PathSeparator + $TestLibraries
   $Tests = @(Get-ChildItem (Join-Path $MobileRoot 'daemon/test') -Recurse -Filter '*.java' | ForEach-Object { $_.FullName })
-  if ($UsbAdb) { $Tests += @(Get-ChildItem (Join-Path $MobileRoot 'experimental/usbip/test'), (Join-Path $MobileRoot 'experimental/usbip/module-test') -Recurse -Filter '*.java' | ForEach-Object { $_.FullName }) }
+  if ($UsbAdb) { $Tests += @(Get-ChildItem (Join-Path $MobileRoot 'transport/usb/test') -Recurse -Filter '*.java' | ForEach-Object { $_.FullName }) }
   Invoke-Checked 'javac' (@('--release', '11', '-encoding', 'UTF-8', '-d', $TestClasses) + $HostSources + $Tests)
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.TestMain')
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.MeshTestMain')
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.MeshObservationTestMain')
+  Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.LanDiscoveryTestMain')
+  Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.SharingModeTestMain')
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.DeviceNamesTestMain')
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.PresenceTestMain')
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.TcpAdbTestMain')
@@ -60,6 +63,8 @@ if (-not $SkipTests) {
     Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.UsbModuleTest')
     Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.DesktopOwnerTestMain')
     Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.usbip.OwnerLifecycleTest')
+    Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.usbip.OccupancyTest')
+    Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.OccupancyModuleTest')
   }
   $WebTests = @(Get-ChildItem (Join-Path $MobileRoot 'webui/tests') -Filter '*.test.mjs' | ForEach-Object { $_.FullName })
   Invoke-Checked 'node' (@('--test') + $WebTests)
@@ -70,9 +75,9 @@ Invoke-Checked 'jar' @('--create', '--file', $ClassJar, '-C', $Classes, '.')
 Invoke-Checked $D8 @('--release', '--min-api', '31', '--lib', $AndroidJar, '--output', $Dex, $ClassJar)
 $DexJar = Join-Path $BuildRoot 'usblink-daemon.jar'
 Invoke-Checked 'jar' @('--create', '--file', $DexJar, '-C', $Dex, '.')
-Copy-Item (Join-Path $MobileRoot 'ksu/*') $Staging -Recurse -Force
-if ($UsbAdb) {
-  Copy-Item (Join-Path $MobileRoot 'experimental/usbip/module.prop') (Join-Path $Staging 'module.prop')
+Copy-Item (Join-Path $MobileRoot 'module/*') $Staging -Recurse -Force
+if (-not $UsbAdb) {
+  Copy-Item (Join-Path $MobileRoot 'transport/tcp/module.prop') (Join-Path $Staging 'module.prop')
 }
 New-Item -ItemType Directory (Join-Path $Staging 'lib') -Force | Out-Null
 Copy-Item $DexJar (Join-Path $Staging 'lib/usblink-daemon.jar')
@@ -97,8 +102,8 @@ Copy-Item (Join-Path $MobileRoot 'native/adb-root/NOTICE.md') (Join-Path $Stagin
 Copy-Item (Join-Path $MobileRoot 'vendor/easytier/LICENSE*') (Join-Path $Staging 'licenses')
 Copy-Item (Join-Path $MobileRoot 'vendor/easytier/NOTICE.md') (Join-Path $Staging 'licenses/EasyTier-NOTICE.md')
 Copy-Item (Join-Path $MobileRoot 'vendor/easytier/manifest.json') (Join-Path $Staging 'licenses/EasyTier-manifest.json')
-Copy-Item (Join-Path $MobileRoot 'README.md') (Join-Path $Staging 'README.md')
-if ($UsbAdb) { Copy-Item (Join-Path $MobileRoot 'experimental/usbip/MODULE.md') (Join-Path $Staging 'README.md') }
+$PackageReadme = if ($UsbAdb) { 'README.md' } else { 'transport/tcp/README.md' }
+Copy-Item (Join-Path $MobileRoot $PackageReadme) (Join-Path $Staging 'README.md')
 Invoke-Checked 'node' @((Join-Path $RepoRoot 'node_modules/vite/bin/vite.js'), 'build', '--config', (Join-Path $MobileRoot 'webui/vite.config.mjs'))
 if (-not (Test-Path (Join-Path $MobileRoot 'webui/dist/index.html'))) { throw 'WebUI build is missing.' }
 New-Item -ItemType Directory (Join-Path $Staging 'webroot') -Force | Out-Null

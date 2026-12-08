@@ -3,9 +3,9 @@ node_modules/
 .npm-cache/
 dist/
 /release/
-/backups/
-/src-tauri/target/
-/src-tauri/gen/
+/artifacts/
+/desktop/src-tauri/target/
+/desktop/src-tauri/gen/
 
 # Local tools and editor settings
 .idea/
@@ -29,10 +29,5 @@ mesh.dat
 *.pem
 *.key
 
-# Local design and browser QA captures
-/design-qa.md
-/design-comparison*.png
-/implementation-*.png
-/ui-usb-*.png
-/test-results/
-/playwright-report/
+# Browser automation output
+playwright-report/

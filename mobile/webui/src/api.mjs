@@ -1,6 +1,6 @@
 import { HISTORY_PAGE_SIZE, historyMatches } from './history-model.mjs';
 import { adbdRootActions, validateAdbdRoot } from './adb-root-model.mjs';
-const ACTIONS = new Set(['computer-access', 'set-computer-access', 'edit-computer-access', 'set-sharing-limit', 'status', 'environment', 'get-adbd-root', 'set-adbd-root', 'set-sharing', 'create-mesh', 'join-mesh', 'leave-mesh', 'pairing-code', 'open-debug-settings', 'set-relay', 'disconnect', 'history', 'clear-history', 'connection-events', 'clear-events', 'diagnostics', 'export-diagnostics']);
+const ACTIONS = new Set(['set-sharing-mode', 'computer-access', 'set-computer-access', 'edit-computer-access', 'set-sharing-limit', 'status', 'environment', 'get-adbd-root', 'set-adbd-root', 'set-sharing', 'create-mesh', 'join-mesh', 'leave-mesh', 'pairing-code', 'open-debug-settings', 'set-relay', 'disconnect', 'history', 'clear-history', 'connection-events', 'clear-events', 'diagnostics', 'export-diagnostics']);
 let counter = 0;
 
 export function makeCommand(action, payload = {}) {
@@ -101,7 +101,7 @@ export function validateEnvironment(value) {
 
 function previewStatus(usb = false) {
   return {
-    version: usb ? '0.3.39-preview' : '0.2.24-preview', device: { model: 'Redmi K40', name: 'Redmi K40', modelCode: 'M2012K11AC', androidVersion: '12', sdk: 31, root: true },
+    version: usb ? '0.3.46-preview' : '0.2.31-preview', device: { model: 'Redmi K40', name: 'Redmi K40', modelCode: 'M2012K11AC', androidVersion: '12', sdk: 31, root: true },
     sharing: { enabled: false, active: false, state: 'off', problem: '' },
     debug: { mode: usb ? 'usb-adb-experimental' : 'system-tcp', enabled: false, connectAddress: '' },
     appSession: { ready: false, problem: '' },
@@ -114,6 +114,7 @@ function previewStatus(usb = false) {
 
 export function createClient({ preview = false, scope = globalThis, usbPreview = false, disconnectPreview = false, historyPreview = false, debugPreview = '', networkPreview = '', rootPreview = '' } = {}) {
   let demo = previewStatus(usbPreview);
+  demo.mesh.sharingMode = 'auto';
   if (preview && rootPreview === 'on') Object.assign(demo.adbRoot, { state: 'on', active: true, owned: true, enabled: true });
   if (preview && rootPreview === 'external') Object.assign(demo.adbRoot, { state: 'external', active: true, provider: null });
   if (preview && rootPreview === 'unsupported') Object.assign(demo.adbRoot, { state: 'unsupported', supported: false, provider: null, problem: '当前环境暂不支持 adbd Root。' });
@@ -179,6 +180,8 @@ export function createClient({ preview = false, scope = globalThis, usbPreview =
     Object.assign(demo.sharing.timing, { elapsedMs: sharingStarted ? Date.now() - sharingStarted : 0, remainingMs: shareDeadline && demo.sharing.enabled ? Math.max(0, shareDeadline - Date.now()) : -1, deadlineAt: shareDeadline, startedAt: sharingStarted });
     Object.assign(demo.mesh, { running: demo.sharing.enabled && demo.mesh.configured, paused: !demo.sharing.enabled,
       localIp: demo.sharing.enabled && demo.mesh.configured ? '10.126.126.1' : '', peers: [] });
+    demo.mesh.relayConnected = demo.mesh.running && demo.mesh.sharingMode !== 'lan' && networkPreview !== 'lan';
+    demo.mesh.lan = { listening: demo.mesh.running, problem: null };
     const active = demo.sharing.enabled && demo.mesh.running;
     Object.assign(demo.sharing, { active, state: !demo.sharing.enabled ? 'off' : !demo.mesh.running ? 'waiting_network' : 'sharing' });
     demo.debug.enabled = active;
@@ -190,7 +193,8 @@ export function createClient({ preview = false, scope = globalThis, usbPreview =
     demo.observedAt = Date.now();demo.sampleMs = performance.now();demo.mesh.observedAt = Date.now();
     demo.events = { epoch: eventEpoch, revision: eventRevision, count: events.length, problem: '' };
     if (healthPreview && active) {
-      demo.mesh.peers = [{ name: '我的电脑', ip: '10.126.126.2', path: 'direct', latency: 12.6 }];
+      const previewPath = ['lan', 'internet', 'internet-relay', 'relay', 'unknown'].includes(networkPreview) ? networkPreview : 'lan';
+      demo.mesh.peers = [{ name: '我的电脑', ip: '10.126.126.2', path: previewPath, latency: previewPath === 'unknown' ? null : 12.6 }];
       for (const session of demo.sessions) { session.elapsedMs = Date.now() - session.startedAt;session.receivedBytes += 2097152;session.sentBytes += 16384;session.bytes = session.receivedBytes + session.sentBytes; }
     }
   };
@@ -212,7 +216,7 @@ export function createClient({ preview = false, scope = globalThis, usbPreview =
         return structuredClone({ entries: matching.slice(0, 50), epoch: eventEpoch, revision: eventRevision, count: events.length, hasMore: matching.length > 50, problem: '', filter });
       }
       if (action === 'diagnostics') {
-        diagnostic = { generatedAt: Date.now(), version: '0.3.39-preview', sdk: 31, checks: [
+        diagnostic = { generatedAt: Date.now(), version: '0.3.42-preview', sdk: 31, checks: [
           { title: '模块服务', state: 'pass', detail: '预览：本地控制服务可响应' },
           { title: 'USB 调试', state: 'pass', detail: '系统 USB 调试已开启' },
           { title: 'ADB 身份认证', state: 'pass', detail: '系统 RSA 身份认证已启用' },
@@ -251,6 +255,7 @@ export function createClient({ preview = false, scope = globalThis, usbPreview =
       }
       if (action === 'pairing-code') return { code: 'USBLink-DEMO-ONLY-NOT-A-REAL-PAIRING-CODE' };
       if (action === 'set-relay') demo.settings.relay = payload.relay;
+      if (action === 'set-sharing-mode') { if (!['auto','lan'].includes(payload.mode)) throw new Error('共享方式无效'); demo.mesh.sharingMode=payload.mode;demo.sessions=[]; }
       if (action === 'disconnect') demo.sessions = demo.sessions.filter(session => session.id !== payload.id);
       if (action === 'history' && payload.id) {
         if (payload.epoch !== demo.history.epoch) throw new Error('历史记录已更新');
