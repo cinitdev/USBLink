@@ -66,7 +66,7 @@ USBLink/
 │  ├─ tools/                需明确授权的独立真机试验工具
 │  └─ vendor/               Android EasyTier 清单与许可
 ├─ scripts/                 仓库级构建交付入口
-├─ docs/                    开发指南、架构、分端验证记录与发布记录
+├─ docs/                    文档导航、开发指南与架构说明
 ├─ release/                 本地安装包、模块 ZIP、校验文件（不入库）
 └─ artifacts/               本地截图、检查输出、备份（不入库）
 ```
@@ -86,13 +86,13 @@ npm run mobile:dev         # 手机 WebUI 预览
 npm run mobile:build       # USB ADB 模块：检查、编译、打包
 ```
 
-当前源码版本为 Windows **0.3.27**、Mobile USB **0.3.46**，版本号分别由 `package.json` / Tauri 和 `mobile/module/module.prop` 维护。源码更新与正式发布分别进行，下载版本以 Releases 为准。此目录整理没有执行安装、刷机或发布。
+当前源码版本为 Windows **0.3.27**、Mobile USB **0.3.46**，版本号分别由 `package.json` / Tauri 和 `mobile/module/module.prop` 维护。源码更新与正式发布分别进行，下载版本以 Releases 为准。
 
 ## 文档与第三方组件
 
-- [文档导航](docs/README.md)：按桌面、手机、发布和历史归档查找记录。
+- [文档导航](docs/README.md)：使用、开发和架构说明的入口。
 - [架构与目录职责](docs/architecture.md)：源码位置、构建组成与运行数据。
 - [Windows 开发说明](desktop/README.md)及[安装器维护](desktop/src-tauri/INSTALLER.md)。
 - [第三方声明](THIRD_PARTY_NOTICES.md)：EasyTier、Tauri 安装器模板等来源与许可；adbd Root 原生部分另有[许可说明](mobile/native/adb-root/NOTICE.md)。保留上游二进制、哈希和许可文件。
 
-历次测试记录只说明对应版本与环境中实际执行的检查，不等于所有设备、ROM、网络和长期运行场景已通过验证。
+具体兼容范围以对应设备、ROM 和网络环境的实测为准。

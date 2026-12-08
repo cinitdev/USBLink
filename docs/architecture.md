@@ -54,20 +54,4 @@ Windows 的应用标识、DPAPI 配置、安装目录规则和服务标识也不
 
 依赖只在根 npm 管理；Rust 保持独立 Cargo 锁文件。第三方源文件、许可证与二进制保留原始归属，不参与代码格式化或字节改写。缓存与截图放忽略目录，正式包集中到 `release/`。
 
-## 旧路径对照
-
-| 原位置 | 当前位置 |
-| --- | --- |
-| 根 `src/`、`src-tauri/`、`index.html`、Vite 配置 | `desktop/` 下对应位置 |
-| `src/*.test.mjs` | `desktop/tests/unit/` |
-| 根 `tests/` | `desktop/tests/` |
-| `mobile/ksu/` | `mobile/module/`；原 TCP 元数据独立到 `transport/tcp/` |
-| `mobile/experimental/usbip/src`、`module`、`test`、`module-test` | `mobile/transport/usb/src` 和 `test` |
-| `mobile/experimental/usbip` 的真机启动工具 | `mobile/tools/usbip-probe/` |
-| `mobile/experimental/usbip/MODULE.md` | 合并到 `mobile/README.md`，构建直接使用它 |
-| `mobile/docs/` | `docs/mobile/` |
-| 根 `docs/` 的桌面和发布记录 | `docs/desktop/`、`docs/releases/` |
-| 根旧修复报告和发行草稿 | `docs/archive/`、`docs/releases/` |
-| 根截图、`test-results/`、`backups/` | `artifacts/design/`、`artifacts/test-results/`、`artifacts/backups/` |
-
-历史文档中的版本、真机结论和固定 GitHub tag 链接仍代表当时事实；新代码位置以本表和现有链接为准。
+当前指南保留在 `docs/`，版本变化记录于 `CHANGELOG.md`。排查记录、单次验证报告、发布草稿和截图仅保留在本地 `artifacts/`，不随源码发布。

@@ -2,7 +2,7 @@
 
 这里保留早期独立真机试验的启动与验证工具，**不会由正式构建打入模块或自动运行**。USB 协议实现已由正式模块复用，源码统一位于 `mobile/transport/usb/`，不在此保留副本。完整目标仍是 MTP + ADB；本试验只验证 USB ADB 枚举和真实传输，不能称为已经实现手机完整 USB 共享。
 
-2026-10-07：K40 已通过一次明确授权的新手动挂载，完成 Windows USB ADB 枚举及 64 MiB 推送/拉取、三处 SHA-256 一致、单设备断开和共享恢复。详见[真机记录](../../../docs/mobile/userspace-usb-first-trial.md)。未测试 APK 安装或 Android Studio 实际调试，MTP 未实现。
+此工具曾在 K40 验证 Windows USB ADB 枚举、64 MiB 双向传输与清理。它不能替代当前模块的真机验收；MTP 未实现。
 
 ## 结构和边界
 

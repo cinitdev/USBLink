@@ -51,7 +51,7 @@
 
 adbd Root 默认关闭，仅当前开机有效。支持时优先调用 KernelSU 原生能力，其他环境使用独立用户态适配。依据实际运行身份确认成功；其他工具提供的 Root 只读显示，不由 USBLink 接管或关闭。切换会重启 adbd、打断调试，失败不自动补试。停止模块时会尝试撤销本模块负责的改动。
 
-已记录 K40／Android 12／APatch 和 K70／Android 15／KernelSU 的开启后 UID 0 观察；这不代表关闭恢复及所有 ROM 均完成验收。详见仓库 `docs/mobile/adbd-root-0.3.38-validation.md`。
+已在 K40／Android 12／APatch 和 K70／Android 15／KernelSU 观察到开启后 UID 0；关闭恢复和其他 ROM 组合仍需分别验证。
 
 ## 历史、事件和隐私
 
@@ -107,4 +107,4 @@ npm run mobile:build
 
 `npm run mobile:build:tcp` 是明确分开的 TCP 开发入口，不作为 USB ADB 发布包；两种构建使用相同模块 ID，不能同时安装。旧脚本参数 `-UsbAdb` 及其别名 `-ExperimentalUsb` 保持兼容。
 
-构建成功不等于已刷入、生效或完成真机验收。更新记录在仓库 `CHANGELOG.md`，各次设备和测试证据在 `docs/mobile/`，第三方许可随模块放在 `licenses/`，adbd Root 原生源码随包放在 `sources/adb-root/`。
+构建成功不等于已刷入、生效或完成真机验收。更新记录在仓库 `CHANGELOG.md`，第三方许可随模块放在 `licenses/`，adbd Root 原生源码随包放在 `sources/adb-root/`。

@@ -2,7 +2,7 @@
 
 ## Repository layout
 
-Source and documentation were grouped on 2026-12-08. For source locations, build entry points, generated outputs or old paths, read `docs/architecture.md` and `docs/development.md`. Desktop code lives in `desktop/`; mobile production USB code lives in `mobile/transport/usb/`, and manager-neutral installation scripts in `mobile/module/`. Keep shared npm dependencies and public build commands at the repository root; put local captures/backups under ignored `artifacts/`. Current usage belongs in the READMEs, version history in `CHANGELOG.md`, and validation evidence under `docs/desktop`, `docs/mobile` or `docs/releases`.
+For source locations and build entry points, read `docs/architecture.md` and `docs/development.md`. Desktop code lives in `desktop/`; mobile production USB code lives in `mobile/transport/usb/`, and manager-neutral installation scripts in `mobile/module/`. Keep shared npm dependencies and public build commands at the repository root. Publish current usage, development and architecture guides, licenses and `CHANGELOG.md`. Keep investigation notes, per-run validation reports, screenshots, release drafts and backups under ignored `artifacts/`; do not commit them unless the user explicitly asks. Before pushing, inspect the staged file list and exclude local process records (user correction, 2026-12-08).
 
 Run the local server yourself and open the preview in the in-app browser. Do not give the user server-start instructions when you can run it.
 

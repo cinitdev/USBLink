@@ -4,6 +4,13 @@ node_modules/
 dist/
 /release/
 /artifacts/
+# Local development reports are not published documentation.
+/docs/archive/
+/docs/desktop/
+/docs/mobile/
+/docs/releases/
+/docs/reorganization-*.md
+/mobile/webui/DESIGN.md
 /desktop/src-tauri/target/
 /desktop/src-tauri/gen/
 

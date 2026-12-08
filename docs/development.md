@@ -89,7 +89,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File mobile/scripts/build.ps1 -Us
 | `desktop/dist/`、`desktop/src-tauri/target/`、`desktop/src-tauri/gen/` | Windows 编译缓存与生成文件 |
 | `mobile/build/`、`mobile/webui/dist/` | Android 编译、测试和界面产物 |
 | `artifacts/test-results/`、`artifacts/design/`、`artifacts/backups/` | 本地验证输出、截图和保留备份 |
-| `docs/desktop/`、`docs/mobile/` | 各次改动的范围与验证证据 |
-| `docs/releases/`、`docs/archive/` | 历次发布说明与较早报告 |
+| `artifacts/development-notes/` | 本地排查、验证过程和发布草稿，不提交 |
+| `docs/` | 当前开发和架构指南 |
 
-上述生成／本地目录均不入库；用户数据和已有备份不作为清理对象。当前指南只写当前行为，版本演变写 `CHANGELOG.md`，具体检查写对应记录。更新版本时分别维护 Windows 的根 package/lock、Cargo/lock、Tauri 配置，以及手机 `mobile/module/module.prop`；此次整理不增加版本号。
+生成／本地目录均不入库；用户数据和已有备份不作为清理对象。公开指南说明当前行为，版本变化写 `CHANGELOG.md`，单次排查和检查过程仅保留在本地 `artifacts/`。更新版本时分别维护 Windows 的根 package/lock、Cargo/lock、Tauri 配置，以及手机 `mobile/module/module.prop`。
+
+当前两项 USB 回环检查仍待修正：`ProtocolTest.listenerRebind` 在 Windows 关闭套接字后可能收到 `Connection reset` 而非 EOF；`UsbModuleTest.diagnostics` 的字段集合预期缺少实际返回的 `peer`。使用 `-SkipTests` 打包不代表这两项已通过。
