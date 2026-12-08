@@ -4,6 +4,8 @@
 
 [下载正式版本](https://github.com/cinitdev/USBLink/releases/latest) · [项目首页](https://github.com/cinitdev/USBLink) · [开发指南](https://github.com/cinitdev/USBLink/blob/main/docs/development.md)
 
+当前正式模块 **0.3.46**，配套 Windows **0.3.27**。本版包含局域网共享方式、实际连接路径、占用电脑提示和四页 WebUI 重写，建议两端一起更新。完整更新与已知限制见 [v0.3.27 发布页](https://github.com/cinitdev/USBLink/releases/tag/v0.3.27)。
+
 ## 支持范围
 
 | 项目 | 要求或行为 |

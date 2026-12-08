@@ -86,7 +86,7 @@ npm run mobile:dev         # 手机 WebUI 预览
 npm run mobile:build       # USB ADB 模块：检查、编译、打包
 ```
 
-当前源码版本为 Windows **0.3.27**、Mobile USB **0.3.46**，版本号分别由 `package.json` / Tauri 和 `mobile/module/module.prop` 维护。源码更新与正式发布分别进行，下载版本以 Releases 为准。
+当前正式版本为 Windows **0.3.27**、Mobile USB **0.3.46**：[下载与更新说明](https://github.com/cinitdev/USBLink/releases/tag/v0.3.27)。建议两端一同更新以使用局域网和设备占用提示。版本号分别由 `package.json` / Tauri 和 `mobile/module/module.prop` 维护，后续源码更新与正式发布分别进行。
 
 ## 文档与第三方组件
 
