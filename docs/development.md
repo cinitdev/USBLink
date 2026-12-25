@@ -63,7 +63,7 @@ npm run mobile:build
 3. `mobile/module/` 的生命周期脚本与正式 `module.prop`。
 4. `mobile/webui/dist/`、`mobile/native/adb-root/` 和相关许可。
 
-输出为 `release/USBLink-Mobile-<版本>-usb-adb-arm64.zip`，中间文件在 `mobile/build/usb-module/`。当前模块用户说明直接复制自 `mobile/README.md`，不维护第二份随包说明。
+输出为 `release/USBLink-Mobile-<版本>-arm64.zip`，中间文件在 `mobile/build/usb-module/`。当前模块用户说明直接复制自 `mobile/README.md`，不维护第二份随包说明。
 
 已有相关检查通过、仅重打包时可显式使用：
 
@@ -72,6 +72,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File mobile/scripts/build.ps1 -Us
 ```
 
 `-SkipTests` 不等于验证通过。模块包检查应核对 `module.prop`、`lib/usblink-daemon.jar`、`webroot/`、原生适配与许可，确认不夹带测试页面；构建／ZIP／手机已激活版本分别确认。
+
+模块构建生成 `build.prop` 和 `payload.sha256`，分别标识实际构建和运行文件。管理器移除的 `customize.sh` 和 `README.md` 不进入运行文件清单。首次安装按管理器流程暂存，重启后加载。已有正式程序的在线更新在安装 shell 收尾后执行文件校验、`renameat2(RENAME_EXCHANGE)` 和新后台构建 ID 核验。配对、历史与共享偏好保存在模块目录之外。
+
+原生辅助程序的 `start-service` 只启动固定路径的监督脚本。它创建独立会话、关闭管理器继承的文件描述符、进入 init 的挂载命名空间并使用 `/` 作为工作目录。父进程核验 exec 结果，action 再确认实际状态响应。开机启动与管理器操作共用这一入口，热更新收尾同时验证监督进程身份和后台构建。
+
+KernelSU 的部分版本会在 shell 退出后读取暂存的 `module.prop` 并创建正式目录的 `update`。固定路径的原生助手在 shell 返回前登记一次文件事件通知。收尾过程核对构建 ID 和本次安装记录，只移除匹配的暂存包与本模块标记。中断恢复通过再次刷入同包进入，管理器“操作”仅用于恢复后台。
+
+相关回归入口为 `node mobile/tests/hot-update.mjs`、`node mobile/tests/action-lifecycle.mjs` 和 `ModuleBuildTestMain`。热更新回归在 Linux 上增加真实 action／supervise／status 进程链及安装会话退出后的存活检查，以模拟后台替代 Android JVM。`mobile/native/tests/module-swap.sh` 测试原子交换。这两项 Linux 原生检查要求 Root，使用隔离临时目录。测试与本地构建不代表已在手机管理器中验收。
 
 ### 开发与诊断工具
 

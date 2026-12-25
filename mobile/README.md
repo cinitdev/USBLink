@@ -4,7 +4,7 @@
 
 [下载正式版本](https://github.com/cinitdev/USBLink/releases/latest) · [项目首页](https://github.com/cinitdev/USBLink) · [开发指南](https://github.com/cinitdev/USBLink/blob/main/docs/development.md)
 
-当前正式模块 **0.3.46**，配套 Windows **0.3.27**。本版包含局域网共享方式、实际连接路径、占用电脑提示和四页 WebUI 重写，建议两端一起更新。完整更新与已知限制见 [v0.3.27 发布页](https://github.com/cinitdev/USBLink/releases/tag/v0.3.27)。
+当前正式模块 **0.3.51**，配套 Windows **0.3.29**。本版改进覆盖更新和后台恢复，修复断电后网络运行文件损坏导致服务无法启动的问题。完整更新与已知限制见 [v0.3.29 发布页](https://github.com/cinitdev/USBLink/releases/tag/v0.3.29)。
 
 ## 支持范围
 
@@ -23,12 +23,28 @@
 
 ## 安装与使用
 
-1. 下载 `USBLink-Mobile-<版本>-usb-adb-arm64.zip`，在管理器内安装，按管理器提示重启以启用或完成更新。
+1. 下载 `USBLink-Mobile-<版本>-arm64.zip`，在 Root 管理器内刷入。首次安装后重启手机，再打开 WebUI。后续覆盖更新会在刷入过程中切换新版并启动后台，看到“已在正式目录生效”后即可打开 WebUI。
 2. 打开模块 WebUI。Magisk 用户需另行安装并授权 [KsuWebUI](https://github.com/KOWX712/KsuWebUIStandalone)；模块不会替你下载 APK。
 3. 手机开启系统“USB 调试”，在 USBLink 中创建网络，或使用电脑上的配对码加入同一个网络。
 4. 首页选择共享方式，开启“共享这台手机”，等待实际共享状态就绪。只保存网络配置不会在共享关闭时联网。
 5. 电脑 USBLink 的连接页选择手机、点击连接设备；首次在手机允许 RSA 调试。若开启电脑访问限制，也需先在手机批准该电脑。
 6. 在电脑执行原有 ADB 命令或使用 Android Studio。断线后由用户手动连接，模块不会自动重新挂载 USB。
+
+模块后台被手动结束后，可在 Root 管理器点击模块“操作”重新启动。按钮先检查已有后台，恢复期间会持续显示进度；只有确认当前后台状态有效才提示就绪。达到等待时限但后台仍在恢复时，会明确提示尚未就绪，可稍后打开 WebUI 读取状态。
+
+### 首次安装与后续热更新
+
+首次刷入采用管理器的开机加载流程，需要重启。正式目录尚无模块程序时，即使重复刷入也保持这个流程。手机已有正式安装的模块后，可在 Magisk／APatch／KernelSU 中覆盖刷入更新。即使旧版显示待更新、卡片只剩“卸载”，也可以覆盖刷入。
+
+安装程序会校验新版，停止旧后台并清理旧会话，把完整模块切换到 `/data/adb/modules/usblink-mobile/`，启动独立的监督进程和后台并核对构建标识。0.3.50 起，启动进程会脱离安装器会话、关闭继承的管理器文件描述符，并使用系统挂载命名空间和固定工作目录，使服务能够在安装页面关闭后继续运行。
+
+成功后，安装流程收起本次 `modules_update/usblink-mobile/` 并清理本模块的 `update` 标记。KernelSU 某些版本会在安装脚本退出后再写一次标记，模块会等这一步收尾。返回模块列表并重新打开 WebUI 可以查看实际运行版本。
+
+更新会中断共享／调试，本模块提供的 adbd Root 会按停止流程撤销，不会自动重新授予；共享偏好、配对码、批准名单、历史和限时截止时间保留。电脑需手动重新连接。新版未能就绪时尝试回退旧版；失败仍明确显示，不伪装更新成功。
+
+上一版保存在 `/data/adb/usblink/backups/module-update/previous/`，更新记录临时存于 `runtime/module-update/`。刷入中断后，重新刷入同一个 ZIP 即可继续。恢复模式和将正式模块放在独立文件系统上的旧式镜像管理器会提示下次开机生效。
+
+已在 Redmi K40（Android 12、APatch）验证从 0.3.49 覆盖更新到 0.3.51，安装结束后新版后台保持运行。Magisk 和 KernelSU 的安装流程通过本地模拟测试，具体设备和管理器版本仍需实机验证。模块只应用用户刷入的安装包，不在后台下载或执行网络脚本。
 
 ### 共享方式和状态
 
@@ -80,6 +96,8 @@ adbd Root 默认关闭，仅当前开机有效。支持时优先调用 KernelSU 
 
 升级保留配对、共享偏好和有效 SQLite 数据。旧平铺数据只做尽力整理，搬动失败时继续使用旧位置；不会为了目录整齐阻止服务启动。不要在模块运行时手动移动数据库或删除恢复记录，SQLite 的 WAL／SHM／journal 必须和数据库一起保留。已有历史归档可能位于 `backups/legacy/`。
 
+异常关机后，开机服务和管理器的“操作”都会检查旧网络记录。确认系统中没有优先级 17891 的 IPv4 规则后，模块可清理损坏的 `mesh.route`，下次启动共享时从已有配对配置重新生成 `mesh.toml`。如果系统规则无法读取或归属不明，模块会保留记录并提示检查，避免误删其他应用的规则。
+
 ## 源码与构建
 
 仓库内的 `mobile/` 按用途分类：
@@ -105,7 +123,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File mobile/scripts/fetch-easytie
 npm run mobile:build
 ```
 
-需要 JDK、Android SDK Platform 35、Build Tools 35.0.0 和 ARM64 Android NDK；详细环境见仓库 `docs/development.md`。正式构建输出 `release/USBLink-Mobile-<版本>-usb-adb-arm64.zip` 与 `.sha256`，版本来自 `mobile/module/module.prop`。本说明也随包提供，不再维护另一份版本说明副本。
+需要 JDK、Android SDK Platform 35、Build Tools 35.0.0 和 ARM64 Android NDK；详细环境见仓库 `docs/development.md`。正式构建输出 `release/USBLink-Mobile-<版本>-arm64.zip` 与 `.sha256`，版本来自 `mobile/module/module.prop`。本说明也随包提供，不再维护另一份版本说明副本。
 
 `npm run mobile:build:tcp` 是明确分开的 TCP 开发入口，不作为 USB ADB 发布包；两种构建使用相同模块 ID，不能同时安装。旧脚本参数 `-UsbAdb` 及其别名 `-ExperimentalUsb` 保持兼容。
 

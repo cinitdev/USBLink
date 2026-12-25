@@ -32,6 +32,7 @@ mod services;
 mod sharing_session;
 mod transport_state;
 mod usb_origin;
+mod usb_ports;
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 const DETACH_ALL_ARGS: [&str; 2] = ["detach", "--all"];
@@ -898,16 +899,45 @@ fn attach_devices_blocking(
             *receipt.borrow_mut() = Some((bus_id.to_string(), port));
             Ok(())
         },
-        connections::list_with_timeout,
+        |timeout| {
+            let devices = connections::list_with_timeout(timeout)?;
+            if let Some((bus, port)) = receipt.borrow().as_ref() {
+                if let Some(device) = devices.iter().find(|item| item.matches(&host, bus)) {
+                    if device.port != *port || !device.matches_identity(&host, bus, &expected_vid_pids[bus]) {
+                        return Err("挂载端口或 USB 标识发生变化，请检查当前挂载".into());
+                    }
+                }
+            }
+            Ok(devices)
+        },
     ).map_err(|error| match receipt.borrow().as_ref() {
-        Some((bus_id, port)) => format!("{error}。设备 {bus_id} 首次分配的本机端口为 {port}；若端口已消失，表示连接建立后又断开，未自动补试"),
+        Some((bus_id, port)) => format!("{error}（USB {bus_id}，分配端口 {port}）"),
         None => error,
     })
 }
 
 #[tauri::command]
+async fn check_idle_usb_ports() -> Result<Option<u16>, String> {
+    tauri::async_runtime::spawn_blocking(usb_ports::idle_failure)
+        .await
+        .map_err(|error| format!("虚拟端口查询失败，{error}"))?
+}
+
+#[tauri::command]
+async fn repair_usb_port(target: usb_ports::RepairTarget) -> Result<Vec<connections::AttachedDevice>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = operation_lock().try_lock()
+            .map_err(|_| "另一个 USB 或网络操作正在进行，请稍后重试".to_string())?;
+        sharing_session::require_ready()?;
+        usb_ports::repair(target)
+    })
+    .await
+    .map_err(|error| format!("端口修复任务失败，{error}"))?
+}
+
+#[tauri::command]
 async fn detach_device(
-    target: detachment::DetachTarget,
+    target: connections::MountTarget,
 ) -> Result<Vec<connections::AttachedDevice>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = operation_lock()
@@ -1116,6 +1146,8 @@ fn main() {
             list_remote_devices,
             list_attached_devices,
             attach_devices,
+            check_idle_usb_ports,
+            repair_usb_port,
             detach_device,
             detach_all_devices,
             set_auto_start,

@@ -205,7 +205,9 @@ public final class TestMain {
         try(ProxyPool proxy=new ProxyPool();Controller c=new Controller(phone,mesh,new SharingStore(dir),proxy,0)) {
             c.tick();c.handle("set-sharing",Json.map("enabled",true));c.tick();
             check(proxy.active("adb") && state(c).equals("sharing"),"Retired privilege records cannot block ordinary sharing");
-            check(!c.status().containsKey("adbRoot"),"Status exposes no retired privilege control");
+            Map<String,Object> root=Json.object(c.status().get("adbRoot"));
+            check(root.equals(phone.adbRoot(false)) && Boolean.FALSE.equals(root.get("enabled")) &&
+                Boolean.FALSE.equals(root.get("owned")),"Retired records cannot enable or claim adbd Root");
             int starts=phone.starts,stops=phone.stops;
             for(boolean next:new boolean[]{true,false})expectFailure(()->c.handle("set-adb-root",Json.map("enabled",next)),"Old clients cannot change adbd privileges");
             check(proxy.active("adb") && phone.starts==starts && phone.stops==stops,"Rejected old commands do not stop sharing or restart adbd");

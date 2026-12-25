@@ -1,21 +1,5 @@
-use crate::connections::AttachedDevice;
-use serde::Deserialize;
+use crate::connections::{AttachedDevice, MountTarget as DetachTarget};
 use std::time::{Duration, Instant};
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct DetachTarget {
-    host: String,
-    bus_id: String,
-    vid_pid: String,
-    port: u16,
-}
-
-impl DetachTarget {
-    fn matches(&self, device: &AttachedDevice) -> bool {
-        device.matches_identity(&self.host, &self.bus_id, &self.vid_pid)
-    }
-}
 
 pub(crate) fn disconnect_one(
     target: &DetachTarget,
@@ -24,15 +8,7 @@ pub(crate) fn disconnect_one(
     timeout: Duration,
     interval: Duration,
 ) -> Result<Vec<AttachedDevice>, String> {
-    crate::validate_host(&target.host)?;
-    crate::validate_bus_id(&target.bus_id)?;
-    if !(1..=255).contains(&target.port)
-        || !regex::Regex::new(r"^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$")
-            .unwrap()
-            .is_match(&target.vid_pid)
-    {
-        return Err("USB 挂载标识无效，请刷新后重试".into());
-    }
+    target.validate()?;
     let current = read(Duration::from_secs(5))?;
     match current.iter().find(|device| device.port == target.port) {
         Some(device) if target.matches(device) => {}

@@ -47,6 +47,12 @@ find_flock() {
   return 1
 }
 
+launch_supervisor() {
+  # The launcher closes manager descriptors, leaves its session and enters
+  # init's mount namespace before executing the supervisor.
+  "$MODDIR/bin/module-swap" start-service
+}
+
 lock_control() {
   local count=0
   # BusyBox flock has no portable -w option; bound retries of its nonblocking mode.
@@ -127,8 +133,31 @@ module_workers_absent() {
 # One best-effort tidy-up per start: move flat files into their group. It always
 # returns 0 and skips everything while a module process is alive, so a failure or
 # a running service can never block startup. Existing targets are never replaced.
+state_needs_organization() {
+  local group name
+  for group in config history runtime logs; do
+    [ -d "$STATE/$group" ] || return 0
+  done
+  for name in mesh.json sharing.json network-mode.json adbd-tcp.json mesh.toml mesh.route \
+              daemon.pid mesh.pid status.snapshot stopping \
+              daemon.log daemon.previous.log daemon.stderr.log daemon.previous.stderr.log startup.error \
+              adb-history.db adb-history.db-wal adb-history.db-shm adb-history.db-journal \
+              adb-history.jsonl adb-root-preference.json adb-root-recovery.json; do
+    [ ! -f "$STATE/$name" ] || return 0
+  done
+  [ ! -d "$STATE/supervisor.lock" ] || return 0
+  [ ! -e "$STATE/config/layout.version" ] && [ ! -e "$STATE/config/layout.version.new" ] || return 0
+  for name in "$STATE"/recovery-*; do
+    [ ! -d "$name" ] || return 0
+  done
+  return 1
+}
+
 organize_state() {
   local name group from to stamp
+  # Most starts have no legacy files. Avoid forking commands for every /proc PID
+  # while holding the startup lock when there is nothing to move.
+  state_needs_organization || return 0
   module_workers_absent || return 0
   for group in config history runtime logs; do
     mkdir -p "$STATE/$group" 2>/dev/null || return 0
@@ -304,11 +333,53 @@ stop_record() {
   return 1
 }
 
+# A successful but empty/truncated listing cannot prove that a rule is gone.
+# Return one unambiguous selector, or "absent" for a readable table without it.
+route_selector() {
+  local rules priority from source to dest lookup table proto value extra
+  local local_rule=0 found=absent
+  rules=$(/system/bin/ip -4 rule show 2>/dev/null) || return 1
+  while IFS=' 	' read -r priority from source to dest lookup table proto value extra; do
+    case "$priority" in
+      0:) local_rule=1;;
+      17891:)
+        [ "$found" = absent ] && [ "$from" = from ] && [ "$to" = to ] || return 1
+        case "$source" in all|0.0.0.0/0) ;; *) return 1;; esac
+        case "$lookup:$table" in lookup:main|lookup:254|table:main|table:254) ;; *) return 1;; esac
+        case "$proto" in
+          '') ;;
+          proto|protocol) [ -n "$value" ] && [ -z "$extra" ] || return 1;;
+          *) return 1;;
+        esac
+        case "$dest" in ''|*[!0-9./]*) return 1;; esac
+        found=$dest;;
+    esac
+  done <<EOF
+$rules
+EOF
+  [ "$local_rule" -eq 1 ] || return 1
+  printf '%s\n' "$found"
+}
+
 clear_route() {
-  local prefix rules address mask octet a b c d record
+  local prefix selector address mask octet a b c d record size
   record=$(state_file mesh.route)
-  [ -f "$record" ] || return 0
-  prefix=$(cat "$record") || return 1
+  [ ! -L "$record" ] || return 1
+  [ -e "$record" ] || return 0
+  [ -f "$record" ] && [ ! -f "$(state_live mesh.pid)" ] || return 1
+  selector=$(route_selector) || return 1
+  # A battery shutdown can leave a zero-filled journal even though the new
+  # kernel has no such rule. Only the derived journal needs retiring then.
+  if [ "$selector" = absent ]; then
+    rm -f "$record"
+    return $?
+  fi
+  [ "${1:-}" != stale-only ] || return 1
+  size=$(wc -c < "$record") || return 1
+  [ "$size" -le 64 ] || return 1
+  # Shell command substitution can silently strip embedded NULs.
+  prefix=$(tr '\000' '?' < "$record") || return 1
+  [ "$prefix" = "$selector" ] || return 1
   case "$prefix" in ''|*[!0-9./]*|*/*/*) return 1;; */*) ;; *) return 1;; esac
   address=${prefix%/*}; mask=${prefix##*/}
   case "$mask" in ''|*[!0-9]*) return 1;; esac
@@ -322,11 +393,8 @@ clear_route() {
     [ "$octet" -le 255 ] || return 1
   done
   [ "$a" -eq 10 ] || { [ "$a" -eq 172 ] && [ "$b" -ge 16 ] && [ "$b" -le 31 ]; } || { [ "$a" -eq 192 ] && [ "$b" -eq 168 ]; } || return 1
-  # Match the complete selector; never flush a rule table or remove another priority.
-  /system/bin/ip -4 rule del priority 17891 to "$prefix" lookup main >/dev/null 2>&1 || {
-    rules=$(/system/bin/ip -4 rule show 2>/dev/null) || return 1
-    printf '%s\n' "$rules" | grep -F "17891:" | grep -F "to $prefix lookup main" >/dev/null && return 1
-  }
+  /system/bin/ip -4 rule del priority 17891 to "$prefix" lookup main >/dev/null 2>&1 || :
+  [ "$(route_selector)" = absent ] || return 1
   rm -f "$record"
 }
 

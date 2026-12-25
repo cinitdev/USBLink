@@ -3911,7 +3911,7 @@ dependencies = [
 
 [[package]]
 name = "usblink"
-version = "0.3.27"
+version = "0.3.29"
 dependencies = [
  "base64 0.22.1",
  "hmac",

@@ -113,6 +113,8 @@
 .cx-peer-copy .cx-owner-note { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; white-space: normal; }
 .cx-owner-note > svg { flex: none; width: 16px; height: 16px; }
 .cx-device-copy .cx-owner-detail { display: block; white-space: normal; overflow-wrap: anywhere; }
+.cx-device-copy .cx-port-repair { color: var(--text); }
+.cx-port-repair .cx-button { color: var(--accent); font-size: 12px; min-height: 28px; padding: 3px 9px; }
 .cx-notice > .cx-button { margin-left: auto; }
 .cx-lan-notice { align-items: flex-start; border: 1px solid var(--line); }
 .cx-lan-notice > svg { margin-top: 2px; color: var(--muted); }

@@ -21,6 +21,8 @@
 4. 接收电脑进入“连接”，选择来源设备并点击连接。手机首次调试时，在手机确认 Android 的 RSA 授权。
 5. 在“已连接”中可以单独断开一个设备。断线后需再次手动连接，程序不会自动重新挂载。
 
+如果 Windows 已分配端口，设备却没有出现在设备管理器或 ADB 中，请先查看“连接 → 已连接”。遇到虚拟 USB 枚举失败或错误 43 时，按页面提示断开其他远程 USB，再选择“修复虚拟控制器”。确认后会断开故障挂载并重启 USB/IP 虚拟控制器。修复完成后，请手动连接设备。
+
 电脑可以同时连接多部手机或多个来源的 USB，软件不设置网络成员或设备数量上限。**每部手机的 USB ADB 接口同时只允许一台电脑占用**；新版两端会显示占用电脑，其他电脑需等其释放。
 
 ### 局域网与互联网
@@ -86,7 +88,7 @@ npm run mobile:dev         # 手机 WebUI 预览
 npm run mobile:build       # USB ADB 模块：检查、编译、打包
 ```
 
-当前正式版本为 Windows **0.3.27**、Mobile USB **0.3.46**：[下载与更新说明](https://github.com/cinitdev/USBLink/releases/tag/v0.3.27)。建议两端一同更新以使用局域网和设备占用提示。版本号分别由 `package.json` / Tauri 和 `mobile/module/module.prop` 维护，后续源码更新与正式发布分别进行。
+当前正式版本为 [Windows **0.3.29** 和 Mobile USB **0.3.51**](https://github.com/cinitdev/USBLink/releases/tag/v0.3.29)。Windows 增加虚拟 USB 枚举检查和控制器修复。手机模块支持刷入时热更新，并可在断电后清理已失效的网络记录。首次安装手机模块仍需重启。
 
 ## 文档与第三方组件
 

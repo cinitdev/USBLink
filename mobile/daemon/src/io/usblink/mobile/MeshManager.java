@@ -9,11 +9,14 @@ import java.net.Inet4Address;
 import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -408,7 +411,13 @@ public final class MeshManager implements MeshNetwork {
     private static void writePrivate(Path target,String text) throws IOException {
         Path temporary=target.resolveSibling(target.getFileName()+".new");
         if(!Files.exists(temporary))Files.createFile(temporary);
-        privateMode(temporary,false);Files.write(temporary,text.getBytes(StandardCharsets.UTF_8));
+        privateMode(temporary,false);
+        // A rename alone can publish the right file length but zero-filled data after power loss.
+        try(FileChannel out=FileChannel.open(temporary,StandardOpenOption.WRITE,StandardOpenOption.TRUNCATE_EXISTING)) {
+            ByteBuffer bytes=ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8));
+            while(bytes.hasRemaining())out.write(bytes);
+            out.force(true);
+        }
         try {Files.move(temporary,target,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}
         catch(AtomicMoveNotSupportedException e) {Files.move(temporary,target,StandardCopyOption.REPLACE_EXISTING);}
     }

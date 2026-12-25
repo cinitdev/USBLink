@@ -21,7 +21,44 @@ set_perm_recursive "$MODPATH/webroot" 0 0 0755 0644
 for script in service.sh action.sh uninstall.sh; do
   set_perm "$MODPATH/$script" 0 0 0755
 done
-ui_print "安装后可点击操作启动；若管理器提示重启，请按提示完成首次安装。"
+usblink_prepare_flash() {
+  USBLINK_STAGE=$MODPATH
+  USBLINK_FINISH=inline
+  if [ "$APATCH" != true ] && [ -z "$APATCH_VER_CODE" ] && { [ "$KSU" = true ] || [ -n "$KSU_VER_CODE" ]; }; then
+    USBLINK_FINISH=ksud
+    # ksud's normal install writes module.prop and update after this shell exits.
+    # USBLink verifies startup itself so a failed service start fails the flash.
+    MODULE_HOT_INSTALL_REQUEST=false
+  fi
+  USBLINK_BUILD=$(sed -n 's/^buildId=//p' "$USBLINK_STAGE/build.prop")
+  /system/bin/sh "$USBLINK_STAGE/bin/hot-update.sh" prepare "$$" "$USBLINK_BUILD" || {
+    if [ "$?" -eq 75 ]; then
+      ui_print "管理器将正式模块放在独立镜像，此次更新已暂存，需重启应用。"
+      return 0
+    fi
+    abort "USBLink 刷入准备失败，请查看上面的原因。"
+  }
+  USBLINK_INSTALL=$(cat "$USBLINK_STAGE/.usblink-installing") || abort "无法读取本次刷入标识。"
+  case "$USBLINK_INSTALL" in "$$ "*) ;; *) ui_print "另一轮刷入已接管暂存目录。"; exit 1;; esac
+  usblink_finish_flash() {
+    trap - 0
+    [ "$1" -eq 0 ] || exit "$1"
+    [ "$(cat "$USBLINK_STAGE/.usblink-installing" 2>/dev/null)" = "$USBLINK_INSTALL" ] || { ui_print "USBLink 暂存包已变化，刷入中止。"; exit 1; }
+    /system/bin/sh "$USBLINK_STAGE/bin/hot-update.sh" flash "$USBLINK_BUILD" "$USBLINK_INSTALL" "$USBLINK_FINISH" "${PPID:-0}"
+    exit "$?"
+  }
+  # The managers source customize.sh, then copy display metadata and remove
+  # install-only files. Their shell exit is the first synchronous commit point.
+  trap 'usblink_finish_flash "$?"' 0
+  ui_print "本次刷入会切换并启动新版 USBLink，共享和调试会短暂断开。"
+}
+if [ ! -f /data/adb/modules/usblink-mobile/lib/usblink-daemon.jar ]; then
+  ui_print "首次安装 USBLink，请重启手机后打开 WebUI。后续覆盖更新可免重启生效。"
+elif [ "$BOOTMODE" = true ] && [ "$MODPATH" = /data/adb/modules_update/usblink-mobile ]; then
+  usblink_prepare_flash
+else
+  ui_print "当前安装环境使用管理器的开机加载流程，模块将在 Android 下次启动时生效。"
+fi
 ui_print "日常共享开关无需重启手机。"
 ui_print "首次使用请开启 USB 调试，在 WebUI 配置共享，无需插线。"
 ui_print "启停共享可能重启系统 adbd，短暂中断已有调试连接。"

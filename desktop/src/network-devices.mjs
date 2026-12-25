@@ -1,12 +1,32 @@
 import { applyAttachedState } from './usb-state.mjs';
+import { enumerationFailed, enumerationProblem } from './peer-state.mjs';
+
+export function mountedTabCount({ devices, ready, problem }) {
+  if (!ready || problem) return '待确认';
+  let connected = 0;
+  let failed = 0;
+  for (const device of devices) {
+    if (!enumerationProblem(device)) connected++;
+    else if (enumerationFailed(device)) failed++;
+  }
+  const pending = devices.length - connected - failed;
+  return [String(connected), failed && `${failed} 异常`, pending && `${pending} 待确认`].filter(Boolean).join(' · ');
+}
 
 // Count by source address, never by model or USB bus ID shared by other exporters.
 export function networkDeviceRows(peers, mounts, query = '') {
   const counts = new Map();
-  for (const mount of mounts) counts.set(mount.host, (counts.get(mount.host) || 0) + 1);
+  for (const mount of mounts) {
+    const summary = counts.get(mount.host) || { mountedCount: 0, readyCount: 0, mountProblem: '' };
+    summary.mountedCount++;
+    const problem = enumerationProblem(mount);
+    if (!problem) summary.readyCount++;
+    else if (!summary.mountProblem || enumerationFailed(mount)) summary.mountProblem = problem;
+    counts.set(mount.host, summary);
+  }
   const term = query.trim().toLocaleLowerCase();
   return peers.filter(peer => !term || `${peer.name} ${peer.ip}`.toLocaleLowerCase().includes(term))
-    .map(peer => ({ ...peer, mountedCount: counts.get(peer.ip) || 0 }));
+    .map(peer => ({ ...peer, ...(counts.get(peer.ip) ?? { mountedCount: 0, readyCount: 0, mountProblem: '' }) }));
 }
 
 // A previous source's response must never become the next source's connectable list.

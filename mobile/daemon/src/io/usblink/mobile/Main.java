@@ -27,6 +27,7 @@ import java.util.concurrent.TimeUnit;
 public final class Main {
     private static final String SOCKET="usblink.control.v1";
     private static final int MAX_REQUEST=16384;
+    private static String runningBuild="";
     public static void main(String[] args) {
         try {
             if(Process.myUid()!=0)throw new IOException("模块控制需要 Root 权限；请授权 APatch／KernelSU 管理器或 Magisk 下的 KsuWebUI");
@@ -41,7 +42,9 @@ public final class Main {
     }
     private static void serve(Path module,Path state) throws Exception {
         module=module.toRealPath();
-        String version=moduleVersion(module);
+        ModuleBuild build=ModuleBuild.read(module);
+        String version=build.version;
+        runningBuild=build.id;
         Files.createDirectories(state);state=state.toRealPath();Os.chmod(state.toString(),0700);
         try(FileChannel lockFile=FileChannel.open(state.resolve("daemon.lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE)) {
             FileLock lock=lockFile.tryLock();if(lock==null)throw new IOException("控制服务已经运行");
@@ -121,17 +124,6 @@ public final class Main {
             }finally {lock.release();}
         }
     }
-    private static String moduleVersion(Path module) {
-        // Report the installed module.prop instead of a source constant that goes stale.
-        try {
-            for(String line:Files.readAllLines(module.resolve("module.prop"),StandardCharsets.UTF_8))
-                if(line.startsWith("version=")) {
-                    String value=line.substring("version=".length()).trim();
-                    if(value.matches("[0-9]+\\.[0-9]+\\.[0-9]+"))return value;
-                }
-        }catch(Exception ignored) { /* Only the displayed version is affected. */ }
-        return "0.0.0";
-    }
     private static String selfStartTicks()throws IOException {
         String stat=new String(Files.readAllBytes(Paths.get("/proc/self/stat")),StandardCharsets.US_ASCII);
         int end=stat.lastIndexOf(") ");
@@ -141,7 +133,7 @@ public final class Main {
         return fields[19];
     }
     private static void publish(StatusSnapshot snapshot,Controller controller) {
-        try{snapshot.publish(controller.status());}
+        try{Map<String,Object> status=controller.status();status.put("buildId",runningBuild);snapshot.publish(status);}
         catch(IOException e){try{snapshot.invalidate();}catch(IOException ignored){ /* Reader also enforces expiration. */ }}
     }
     private static void restoreAdb(Path state)throws Exception {

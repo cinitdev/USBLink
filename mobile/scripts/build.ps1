@@ -34,6 +34,8 @@ if (-not $SkipTests) {
   Invoke-Checked 'node' @((Join-Path $MobileRoot 'tests/root-managers.mjs'))
   Invoke-Checked 'node' @((Join-Path $MobileRoot 'tests/state-organize.mjs'))
   Invoke-Checked 'node' @((Join-Path $MobileRoot 'tests/script-lifecycle.mjs'))
+  Invoke-Checked 'node' @((Join-Path $MobileRoot 'tests/action-lifecycle.mjs'))
+  Invoke-Checked 'node' @((Join-Path $MobileRoot 'tests/hot-update.mjs'))
   $HostSources = @($Sources | Where-Object { [IO.Path]::GetFileName($_) -notin @('Main.java', 'AndroidPlatform.java', 'AndroidAdbdRootAccess.java', 'AndroidHistoryDatabase.java') })
   $TestLibraries = & (Join-Path $PSScriptRoot 'history-test-libs.ps1')
   $TestClasspath = $TestClasses + [IO.Path]::PathSeparator + $TestLibraries
@@ -41,6 +43,7 @@ if (-not $SkipTests) {
   if ($UsbAdb) { $Tests += @(Get-ChildItem (Join-Path $MobileRoot 'transport/usb/test') -Recurse -Filter '*.java' | ForEach-Object { $_.FullName }) }
   Invoke-Checked 'javac' (@('--release', '11', '-encoding', 'UTF-8', '-d', $TestClasses) + $HostSources + $Tests)
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.TestMain')
+  Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.ModuleBuildTestMain')
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.MeshTestMain')
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.MeshObservationTestMain')
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.LanDiscoveryTestMain')
@@ -86,6 +89,12 @@ $NativeRoot = Join-Path $MobileRoot 'build/adb-root-native-v3'
 if ($LASTEXITCODE -ne 0) { throw 'Native adbd Root adapter build failed.' }
 Copy-Item (Join-Path $NativeRoot 'adbd-root-bridge'), (Join-Path $NativeRoot 'adbd-wrapper') (Join-Path $Staging 'bin')
 Copy-Item (Join-Path $NativeRoot 'libusblink-adbd.so') (Join-Path $Staging 'lib')
+$UpdateNative = Join-Path $MobileRoot 'build/module-update-native'
+& (Join-Path $PSScriptRoot 'build-module-update.ps1') -AndroidSdk $AndroidSdk -Output $UpdateNative
+if ($LASTEXITCODE -ne 0) { throw 'Module update helper build failed.' }
+Copy-Item (Join-Path $UpdateNative 'module-swap') (Join-Path $Staging 'bin')
+New-Item -ItemType Directory (Join-Path $Staging 'sources/module-update') -Force | Out-Null
+Copy-Item (Join-Path $MobileRoot 'native/module-update/swap.cpp') (Join-Path $Staging 'sources/module-update/swap.cpp')
 New-Item -ItemType Directory (Join-Path $Staging 'sources/adb-root') -Force | Out-Null
 Copy-Item (Join-Path $MobileRoot 'native/adb-root/*') (Join-Path $Staging 'sources/adb-root')
 Copy-Item (Join-Path $PSScriptRoot 'build-adb-root.ps1') (Join-Path $Staging 'sources/adb-root/build-adb-root.ps1')
@@ -119,8 +128,17 @@ $ReleaseRoot = Join-Path $RepoRoot 'release'
 New-Item -ItemType Directory $ReleaseRoot -Force | Out-Null
 $ModuleVersion = [regex]::Match([IO.File]::ReadAllText((Join-Path $Staging 'module.prop')), '(?m)^version=(\d+\.\d+\.\d+)\r?$').Groups[1].Value
 if ($ModuleVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid module version.' }
-$Suffix = if ($UsbAdb) { '-usb-adb' } else { '' }
-$ZipPath = Join-Path $ReleaseRoot ("USBLink-Mobile-$ModuleVersion$Suffix-arm64.zip")
+$BuildId = [Guid]::NewGuid().ToString('N')
+[IO.File]::WriteAllText((Join-Path $Staging 'build.prop'), "version=$ModuleVersion`nbuildId=$BuildId`nupdateFormat=1`n", $Utf8NoBom)
+# Managers remove customize.sh and README.md after installation. Only immutable
+# runtime payload goes into this manifest; no private state is part of the ZIP.
+$Payload = @(Get-ChildItem -LiteralPath $Staging -Recurse -File | Where-Object { $_.FullName -notin @((Join-Path $Staging 'customize.sh'), (Join-Path $Staging 'README.md')) } | Sort-Object FullName | ForEach-Object {
+  $Relative = $_.FullName.Substring($Staging.Length + 1).Replace('\', '/')
+  if ($Relative -notmatch '^[A-Za-z0-9_./-]+$') { throw "Unsupported payload path: $Relative" }
+  (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $Relative
+})
+[IO.File]::WriteAllText((Join-Path $Staging 'payload.sha256'), (($Payload -join "`n") + "`n"), $Utf8NoBom)
+$ZipPath = Join-Path $ReleaseRoot ("USBLink-Mobile-$ModuleVersion-arm64.zip")
 $OutStream = [IO.File]::Open($ZipPath, [IO.FileMode]::Create)
 $Archive = New-Object IO.Compression.ZipArchive($OutStream, [IO.Compression.ZipArchiveMode]::Create, $false)
 try {

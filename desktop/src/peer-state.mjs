@@ -46,7 +46,22 @@ export function mergePeerPresence(previous, incoming, { configured, running, sam
   return [...current.values()];
 }
 
+export function enumerationFailed(device) {
+  const state = device?.enumeration?.state;
+  return state === 'failed' || state === 'hubFailure';
+}
+
+export function enumerationProblem(device) {
+  const observation = device?.enumeration;
+  if (!observation || observation.state === 'ready') return '';
+  if (observation.state === 'hubFailure') return 'USB 枚举失败';
+  if (observation.state === 'failed') return `USB 错误 ${observation.code}`;
+  return observation.state === 'pending' ? '等待 Windows 识别' : 'USB 状态待确认';
+}
+
 export function mountPresence(device, peers, networkReady) {
+  const problem = enumerationProblem(device);
+  if (problem) return problem;
   const peer = peers.find(peer => peer.ip === device.host);
   if (!networkReady || !peer) return "对方状态待确认";
   if (!peer.online) return "对方 USBLink 未运行或不可达";

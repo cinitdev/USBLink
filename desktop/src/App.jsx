@@ -9,9 +9,9 @@ import {
 } from "@fluentui/react-icons";
 import { invoke } from "@tauri-apps/api/core";
 import { useAttachedDevices } from "./useAttachedDevices.js";
-import { applyAttachedState, sameDevice } from "./usb-state.mjs";
+import { sameDevice } from "./usb-state.mjs";
 import { isPhoneDevice } from "./device-categories.mjs";
-import { canUsePeer, mergePeerPresence, peerStatusLabel, adbConnectCommand } from "./peer-state.mjs";
+import { canUsePeer, enumerationProblem, mergePeerPresence, peerStatusLabel, adbConnectCommand } from "./peer-state.mjs";
 import { readStored, readBoolean, writeStored, removeStored, normalizeRelay } from "./preferences.mjs";
 import { ConnectionPage } from "./ConnectionPage.jsx";
 import { sourceDeviceRows, sourceDeviceKey, selectedSourceBusIds, previewNetworkPeers } from "./network-devices.mjs";
@@ -25,6 +25,7 @@ const previewMulti = !nativeApp && new URLSearchParams(window.location.search).h
 const previewLan = !nativeApp && new URLSearchParams(window.location.search).has("lan");
 const previewUnlimited = !nativeApp && new URLSearchParams(window.location.search).get("sharing") === "unlimited";
 const previewOccupied = !nativeApp && new URLSearchParams(window.location.search).has("occupied");
+const previewPortFailure = previewAndroid === "usb" && new URLSearchParams(window.location.search).get("portError");
 const defaultRelay = "tcp://183.230.36.171:11010";
 const legacyRelay = "tcp://public.easytier.top:11010";
 const demoPairingCode = "USBLINK1-eyJ2ZXJzaW9uIjoxLCJuZXR3b3JrX25hbWUiOiJ1c2JsaW5rLWRlbW8iLCJuZXR3b3JrX3NlY3JldCI6ImRlbW8iLCJyZWxheSI6InRjcDovL3B1YmxpYy5lYXN5dGllci50b3A6MTEwMTAifQ";
@@ -133,7 +134,10 @@ export default function App() {
   const usbAccessCheckedFor = useRef("");
   const meshServiceCheckedFor = useRef("");
   const remoteNameCache = useRef(loadRemoteNameCache());
-  const previewAttached = useRef([]);
+  const previewAttached = useRef(previewPortFailure ? [{
+    host: demoPeers[0].ip, busId: "99-1", port: 1, vidPid: "18d1:4ee7", name: "Redmi K40",
+    attached: true, shared: true, enumeration: previewPortFailure === "hub" ? { state: "hubFailure" } : { state: "failed", code: 43, repairable: true },
+  }] : []);
   const remoteRequest = useRef(0);
   const remotePending = useRef(null);
   const usbOperation = useRef(false);
@@ -193,6 +197,8 @@ export default function App() {
   const [busy, setBusy] = useState("");
   const [activeBusIds, setActiveBusIds] = useState([]);
   const [detachingDevice, setDetachingDevice] = useState(null);
+  const [repairTarget, setRepairTarget] = useState(null);
+  const [repairing, setRepairing] = useState(null);
   const [toast, setToast] = useState(null);
   const [pairingCode, setPairingCode] = useState("");
   const pairingRequest = useRef(0);
@@ -228,7 +234,8 @@ export default function App() {
     const next = await backend("list_attached_devices", {}, () => previewAttached.current);
     return resolveAttachedNames(next);
   }, [resolveAttachedNames]);
-  const attached = useAttachedDevices(readAttached, environment.usbipInstalled && environment.usbipSafe && sharingSession.ready, prefs.autoRefresh);
+  const mounts = useAttachedDevices(readAttached, environment.usbipInstalled && environment.usbipSafe && sharingSession.ready, prefs.autoRefresh);
+  const attached = { ...mounts, requestRepair: setRepairTarget, checkIdlePorts, repairing };
 
   const selectedPeer = useMemo(() => peers.find((peer) => peer.ip === selectedPeerIp), [peers, selectedPeerIp]);
   const remoteRows = useMemo(() => canUsePeer(selectedPeer) ? sourceDeviceRows(selectedPeerIp, { host: remoteHost, devices: remoteDevices }, attached.devices) : [], [selectedPeerIp, selectedPeer, remoteHost, remoteDevices, attached.devices]);
@@ -283,8 +290,9 @@ export default function App() {
   const beginOperation = useCallback((name) => {
     if (operation.current || (!sharingSessionSnapshot.current.ready && name !== "session-cleanup")) return false;
     operation.current = name;
-    if (name.startsWith("mesh-") || name === "attach" || name === "detach") meshRequest.current += 1;
-    if (name === "attach" || name === "detach") {
+    const usbAction = ["attach", "detach", "repair-port"].includes(name);
+    if (name.startsWith("mesh-") || usbAction) meshRequest.current += 1;
+    if (usbAction) {
       remoteRequest.current += 1; remotePending.current = null; setRemoteLoading(false);
     }
     if (name !== "mesh-check" && name !== "share-check") localRequest.current += 1;
@@ -292,7 +300,7 @@ export default function App() {
     return true;
   }, []);
   const endOperation = useCallback(() => {
-    if (operation.current.startsWith("mesh-") || operation.current === "attach" || operation.current === "detach") meshRequest.current += 1;
+    if (operation.current.startsWith("mesh-") || ["attach", "detach", "repair-port"].includes(operation.current)) meshRequest.current += 1;
     operation.current = "";
     setBusy(""); setActiveBusIds([]);
   }, []);
@@ -627,7 +635,7 @@ export default function App() {
         previewAttached.current = [...previewAttached.current, ...chosen.map((item, index) => ({ ...item, host, attached: true, port: nextPort + index }))];
         return previewAttached.current;
       });
-      if (!Array.isArray(result) || chosen.some((item) => !applyAttachedState(host, [item], result)[0]?.attached)) throw new Error("未收到所选设备的完整挂载结果，请刷新连接状态");
+      if (!Array.isArray(result) || chosen.some(item => !result.some(mount => sameDevice(mount, { ...item, host }) && !enumerationProblem(mount)))) throw new Error("未确认所选 USB 设备已在 Windows 启动，请刷新连接状态");
       attached.accept(resolveAttachedNames(result)); confirmed = true;
       notify(`已连接 ${chosen.length} 个远程 USB 设备`);
       setRemoteSelected(new Set());
@@ -636,6 +644,40 @@ export default function App() {
       attached.resume();
       if (!confirmed) await attached.refresh(true);
       usbOperation.current = false; endOperation();
+      refreshRemote(false, true); refreshMesh();
+    }
+  };
+  async function checkIdlePorts() {
+    if (!beginOperation("check-ports")) return;
+    try {
+      const port = await backend("check_idle_usb_ports", {}, () => null);
+      if (port == null) notify("虚拟控制器未发现残留的 USB 枚举故障");
+      else setRepairTarget({ idle: true, port });
+    } catch (error) { notify(error instanceof Error ? error.message : String(error), "error"); }
+    finally { endOperation(); }
+  }
+  const repairPort = async () => {
+    if (!repairTarget || usbOperation.current || !beginOperation("repair-port")) return;
+    const { host, busId, vidPid, port } = repairTarget;
+    const mount = { host, busId, vidPid, port };
+    const target = repairTarget.idle ? { kind: "idle", port } : { kind: "mounted", mount };
+    setRepairTarget(null); setRepairing(mount);
+    usbOperation.current = true; attached.pause();
+    try {
+      const result = await backend("repair_usb_port", { target }, () => {
+        previewAttached.current = previewAttached.current.filter(item => !(item.port === port && sameDevice(item, mount)));
+        return previewAttached.current;
+      });
+      if (!Array.isArray(result)) throw new Error("无法确认修复后的端口状态");
+      attached.accept(resolveAttachedNames(result));
+      const current = result.find(item => item.port === port);
+      if (current && enumerationProblem(current)) throw new Error(`端口 ${port} 仍需检查，${enumerationProblem(current)}`);
+      if (!result.length) removeStored("usblink.lastConnection");
+      notify(current ? `端口 ${port} 已识别 USB 设备` : `虚拟控制器已重启，端口 ${port} 已空闲。请手动连接设备`);
+    } catch (error) { notify(error instanceof Error ? error.message : String(error), "error"); }
+    finally {
+      attached.resume(); await attached.refresh(true);
+      usbOperation.current = false; setRepairing(null); endOperation();
       refreshRemote(false, true); refreshMesh();
     }
   };
@@ -732,7 +774,11 @@ export default function App() {
       {page === "connections" && <ConnectionPage PairingSetup={PairingSetup} AndroidPeerPanel={AndroidPeerPanel} DependencyEmpty={DependencyEmpty} activeBusIds={activeBusIds} joinProblem={joinProblem} hidePairingCode={hidePairingCode} openingDownload={openingDownload} environment={environment} mesh={displayedMesh} createNetwork={createNetwork} joinNetwork={joinNetwork} joinCode={joinCode} setJoinCode={value => { setJoinCode(value); setJoinProblem(""); }} pairingCode={pairingCode} revealAndCopyCode={revealAndCopyCode} revealPairingCode={revealPairingCode} restartNetwork={restartNetwork} repairNetwork={repairNetwork} repairLanNetwork={repairLanNetwork} leaveNetwork={() => setConfirmLeave(true)} peers={peers} selectedPeer={selectedPeer} setSelectedPeerIp={selectPeer} devices={remoteRows} attached={attached} remoteLoading={remoteLoading} remoteProblem={remoteProblem} selected={remoteSelectedBusIds} setSelected={selectRemoteBusIds} toggle={(id) => toggle(id, true)} busy={effectiveBusy || (!meshReady ? "initializing" : "")} refresh={() => { refreshMesh(); refreshRemote(true); attached.refresh(); }} attach={attach} stopAll={stopAll} stopDevice={stopDevice} detachingDevice={detachingDevice} openDownload={openDownload} />}
       {page === "settings" && <SettingsPage environment={environment} mesh={mesh} prefs={prefs} savingPreference={savingPreference} updatePreference={updatePreference} openDownload={openDownload} installingComponents={installingComponents} openingDownload={openingDownload} cancelWaiting={kind => setInstallingComponents(old => old.filter(item => item !== kind))} savedRelay={savedRelay} relayProblem={relayProblem} checkingComponents={checkingComponents} checkComponents={checkComponents} relayDraft={relayDraft} setRelayDraft={(value) => { relayDirty.current = value.trim() !== savedRelay; setRelayDraft(value); setRelayProblem(""); }} saveRelay={saveRelay} busy={effectiveBusy} />}
     </main>
-    {confirmLeave && <LeaveDialog busy={effectiveBusy} onCancel={() => setConfirmLeave(false)} onConfirm={leaveNetwork} />}
+    {confirmLeave && <ConfirmDialog busy={effectiveBusy} onCancel={() => setConfirmLeave(false)} onConfirm={leaveNetwork} title="退出当前网络？" action="确认退出网络">退出会删除本机保存的配对信息。切换手机或电脑只需选择网络设备，无需退出；已有 USB 挂载仍可在连接页单独断开。</ConfirmDialog>}
+    {repairTarget && <ConfirmDialog busy={effectiveBusy} onCancel={() => setRepairTarget(null)} onConfirm={repairPort} title="重启 USBip 虚拟控制器？" action={repairTarget.idle ? "重启虚拟控制器" : "断开并重启"}>
+      {repairTarget.idle ? `端口 ${repairTarget.port} 仍有 USB 枚举故障。管理员确认后将重启虚拟控制器。` : `管理员确认后，将断开 ${repairTarget.name}（端口 ${repairTarget.port}）并重启虚拟控制器。`}
+      检测到其他远程 USB 仍在使用时会取消操作。不会重启电脑或实体 USB 控制器，完成后请手动连接设备。
+    </ConfirmDialog>}
     {toast && <div className={`toast ${toast.type}`} role={toast.type === "error" ? "alert" : "status"} aria-live={toast.type === "error" ? "assertive" : "polite"}><span>{toast.type === "error" ? <ErrorCircle20Regular /> : <Checkmark16Regular />}</span><p>{toast.message}</p><button className="icon-button" aria-label="关闭通知" onClick={() => setToast(null)}><Dismiss16Regular /></button></div>}
   </div>;
 }
@@ -770,16 +816,17 @@ function PeerPicker({ selectedPeer, peers, open, setOpen, select, compact = fals
   </div>;
 }
 
-function LeaveDialog({ busy, onCancel, onConfirm }) {
+function ConfirmDialog({ busy, onCancel, onConfirm, title, action, children }) {
   const dialog = useRef(null);
+  const titleId = useId();
   useEffect(() => {
     const previous = document.activeElement;
     dialog.current.showModal();
     return () => { dialog.current?.close(); previous?.focus(); };
   }, []);
-  return <dialog ref={dialog} className="confirm-dialog" aria-labelledby="leave-title" aria-describedby="leave-description" onCancel={event => { event.preventDefault(); onCancel(); }}>
-    <h2 id="leave-title">退出当前网络？</h2><p id="leave-description">退出会删除本机保存的配对信息。切换手机或电脑只需选择网络设备，无需退出；已有 USB 挂载仍可在连接页单独断开。</p>
-    <footer><button autoFocus className="secondary-button" onClick={onCancel}>取消</button><button className="primary-button small" disabled={!!busy} onClick={onConfirm}>确认退出网络</button></footer>
+  return <dialog ref={dialog} className="confirm-dialog" aria-labelledby={titleId} aria-describedby={titleId + '-description'} onCancel={event => { event.preventDefault(); onCancel(); }}>
+    <h2 id={titleId}>{title}</h2><p id={titleId + '-description'}>{children}</p>
+    <footer><button autoFocus className="secondary-button" onClick={onCancel}>取消</button><button className="primary-button small" disabled={!!busy} onClick={onConfirm}>{action}</button></footer>
   </dialog>;
 }
 

@@ -58,9 +58,11 @@ final class UsbTransport implements SharingTransport {
             catch(IOException e){socket.close();throw e;}
         },message->{},event->{
             events.accept(event);
-            if(!Boolean.TRUE.equals(event.get("intentional")))lastDisconnect=event;
-            // Fixed reason codes and counts only: no pairing, command, path or ADB payload.
-            System.out.println("USB 会话结束 "+Json.stringify(event));
+            // Keep the peer address in the connection journal only.
+            Map<String,Object> diagnostic=Json.map("at",event.get("at"),"code",event.get("code"),
+                "message",event.get("message"),"intentional",event.get("intentional"),"bytes",event.get("bytes"));
+            if(!Boolean.TRUE.equals(diagnostic.get("intentional")))lastDisconnect=diagnostic;
+            System.out.println("USB 会话结束 "+Json.stringify(diagnostic));
         },peer->{
             events.accept(Json.map("code","CONNECTED","peer",peer));
             if(history==null)return bytes->{};

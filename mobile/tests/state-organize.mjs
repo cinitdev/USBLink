@@ -19,8 +19,9 @@ const script=String.raw`#!/bin/bash
 checks=0
 check() { "$@" || { echo "FAIL ($checks): $*" >&2; exit 1; }; checks=$((checks+1)); }
 workers=0
+scans=0
 runtime_workers_absent() { [ "$workers" = 0 ]; }
-module_workers_absent() { [ "$workers" = 0 ]; }
+module_workers_absent() { scans=$((scans+1)); [ "$workers" = 0 ]; }
 
 # Resolution without any tidy-up: no group directory, so files stay flat.
 mkdir -p "$STATE"
@@ -90,7 +91,9 @@ check test ! -e "$STATE/config/layout.version"
 # The organized copy is used from now on, and a second run changes nothing.
 check test "$(state_file mesh.json)" = "$STATE/config/mesh.json"
 check test "$(state_live daemon.pid)" = "$STATE/runtime/daemon.pid"
+scans=0
 check organize_state
+check test "$scans" -eq 0
 check test "$(cat "$STATE/config/mesh.json")" = pairing
 check test "$(cat "$STATE/history/adb-history.db")" = db
 check test "$(cat "$STATE/keep-me.txt")" = unknown

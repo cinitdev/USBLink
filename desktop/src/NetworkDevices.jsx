@@ -16,14 +16,15 @@ export function NetworkDevices({ peers, selectedIp, select, mounts, mountsKnown,
       const Icon = peer.os === 'android' ? Phone20Regular : Desktop20Regular;
       const expanded = peer.ip === selectedIp && peer.ip !== collapsedIp;
       const occupancy = usbOccupancy(peer, localIdentity, now);
-      const locallyMounted = mountsKnown && peer.mountedCount > 0 && peer.online && peer.usbReady !== false;
-      const status = !peer.online ? '离线' : locallyMounted ? '已连接到本机' : occupancy?.blocked || occupancy?.own ? occupancy.label : peer.os === 'android' ? peer.usbReady || peer.adbReady ? '共享就绪' : isPeerPreparing(peer) ? '手机准备中' : '共享未就绪' : peer.usbReady === false ? '共享未就绪' : '在线';
+      const locallyMounted = mountsKnown && peer.readyCount > 0 && peer.online && peer.usbReady !== false;
+      const problem = mountsKnown && peer.mountProblem;
+      const status = problem || (!peer.online ? '离线' : locallyMounted ? '已连接到本机' : occupancy?.blocked || occupancy?.own ? occupancy.label : peer.os === 'android' ? peer.usbReady || peer.adbReady ? '共享就绪' : isPeerPreparing(peer) ? '手机准备中' : '共享未就绪' : peer.usbReady === false ? '共享未就绪' : '在线');
       return <article key={peer.ip} className={`cx-peer ${expanded ? 'expanded' : ''}`}>
         <button type="button" className="cx-peer-toggle" aria-label={`查看 ${peer.name} ${peer.ip} 的设备`} aria-expanded={expanded} disabled={disabled} onClick={() => { setCollapsedIp(expanded ? peer.ip : null); if (peer.ip !== selectedIp) select(peer.ip); }}>
           <span className="cx-peer-icon"><Icon /></span>
           <span className="cx-peer-copy"><strong>{peer.name}</strong><small>{peer.os === 'android' ? 'Android 手机' : peer.os === 'windows' ? 'Windows 电脑' : '网络设备'}<span>·</span>{peer.ip}</small><ConnectionPath peer={peer}/>{occupancy?.blocked && !locallyMounted && <span className="cx-owner-note" title={occupancy.detail}><Desktop20Regular aria-hidden="true" />{occupancy.detail}</span>}<SharingClock peer={peer} /></span>
-          <span className="cx-peer-connection">{peer.mountedCount > 0 ? `${mountsKnown && peer.online && peer.usbReady !== false ? '已连接' : '保留挂载'} ${peer.mountedCount} 个 USB` : ''}</span>
-          <span className={`cx-peer-status ${peer.online ? 'online' : ''}`} title={occupancy?.blocked && !locallyMounted ? occupancy.detail : peerStatusLabel(peer)}><i className={`status-dot ${peer.online && (!occupancy?.blocked || locallyMounted) ? 'online' : ''}`} />{status}</span>
+          <span className="cx-peer-connection">{locallyMounted ? `已连接 ${peer.readyCount} 个 USB` : peer.mountedCount ? `保留挂载 ${peer.mountedCount} 个 USB` : ''}</span>
+          <span className={`cx-peer-status ${peer.online ? 'online' : ''}`} title={problem || (occupancy?.blocked && !locallyMounted ? occupancy.detail : peerStatusLabel(peer))}><i className={`status-dot ${!problem && peer.online && (!occupancy?.blocked || locallyMounted) ? 'online' : ''}`} />{status}</span>
           <ChevronDown16Regular className="cx-peer-chevron" />
         </button>
         {expanded && <div className="cx-peer-content">{children}</div>}

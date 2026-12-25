@@ -1,7 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { networkDeviceRows, sourceDeviceRows, sourceDeviceKey, selectedSourceBusIds, previewNetworkPeers } from '../../src/network-devices.mjs';
-import { mergePeerPresence } from '../../src/peer-state.mjs';
+import { mountedTabCount, networkDeviceRows, sourceDeviceRows, sourceDeviceKey, selectedSourceBusIds, previewNetworkPeers } from '../../src/network-devices.mjs';
+import { mergePeerPresence, mountPresence } from '../../src/peer-state.mjs';
+
+test('a failed virtual port stays disconnectable without borrowing a healthy identical phone', () => {
+  const peers = previewNetworkPeers(2);
+  const device = { busId: '99-1', vidPid: '18d1:4ee7' };
+  const mounts = [
+    { ...device, host: peers[0].ip, port: 1, enumeration: { state: 'failed', code: 43, repairable: true } },
+    { ...device, host: peers[1].ip, port: 3, enumeration: { state: 'ready' } },
+  ];
+  assert.equal(mountPresence(mounts[0], peers, true), 'USB 错误 43');
+  assert.equal(mountPresence(mounts[1], peers, true), '已连接');
+  assert.notEqual(mountPresence({ ...mounts[0], enumeration: { state: 'pending' } }, peers, true), '已连接');
+  const rows = networkDeviceRows(peers, mounts);
+  assert.equal(rows[0].mountedCount, 1);
+  assert.equal(rows[0].readyCount, 0);
+  assert.equal(rows[1].readyCount, 1);
+  assert.equal(mountedTabCount({ ready: true, devices: mounts }), '1 · 1 异常');
+  assert.equal(mountedTabCount({ ready: true, devices: [mounts[0]] }), '0 · 1 异常');
+  assert.equal(mountedTabCount({ ready: true, devices: [...mounts, { enumeration: { state: 'pending' } }] }), '1 · 1 异常 · 1 待确认');
+  assert.equal(mountedTabCount({ ready: true, devices: mounts, problem: '读取失败' }), '待确认');
+  const missingNode = { ...mounts[0], enumeration: { state: 'hubFailure' } };
+  assert.equal(mountPresence(missingNode, peers, true), 'USB 枚举失败');
+  assert.equal(mountedTabCount({ ready: true, devices: [missingNode] }), '0 · 1 异常');
+  assert.equal(networkDeviceRows(peers, [missingNode])[0].mountProblem, 'USB 枚举失败');
+  assert.equal(sourceDeviceRows(peers[0].ip, { host: peers[0].ip, devices: [device] }, mounts)[0].attached, true);
+});
 
 test('large mixed networks keep every source and independent mount counts', () => {
   const peers = previewNetworkPeers(80);

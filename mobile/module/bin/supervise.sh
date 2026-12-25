@@ -2,6 +2,7 @@
 MODDIR=$1
 [ "$MODDIR" = /data/adb/modules/usblink-mobile ] || exit 1
 . "$MODDIR/bin/common.sh"
+[ ! -f "$STATE/runtime/module-update/quiesce" ] || exit 0
 mkdir -p "$STATE" || exit 1
 chmod 0700 "$STATE" || exit 1
 startup_error() { printf '%s\n' "$1" > "$(state_live startup.error)"; echo "$1" >&2; }
@@ -10,6 +11,7 @@ find_flock || { startup_error '管理器缺少 BusyBox flock，请更新 Magisk 
 # The short control lock serializes start/stop; the lifetime lock excludes other supervisors.
 exec 8>"$STATE/control.flock" || exit 1
 lock_control || { startup_error '另一项启动或停止操作尚未完成，请稍后重试。'; exit 1; }
+[ ! -f "$STATE/runtime/module-update/quiesce" ] || exit 0
 exec 9>"$STATE/supervisor.flock" || exit 1
 # mksh otherwise closes descriptor 9 before executing the external BusyBox command.
 "$BUSYBOX" flock -n 9 9>&9 || exit 0
@@ -37,7 +39,7 @@ child=
 finish() {
   trap '' TERM INT HUP
   # Capture our direct child even if a signal interrupted the short spawn/record window.
-  local candidate failed
+  local candidate failed route_failed=0
   candidate=$child
   [ -n "$candidate" ] || candidate=$!
   if [ ! -f "$DAEMON_PID" ] && [ -n "$candidate" ]; then
@@ -48,10 +50,16 @@ finish() {
   stop_record "$MESH_PID" mesh || failed=1
   restore_adb || failed=1
   if [ "$failed" -eq 0 ]; then
-    clear_route || failed=1
+    clear_route || { failed=1; route_failed=1; }
     clear_rpc_rule || failed=1
   fi
-  [ "$failed" -eq 0 ] || startup_error '共享服务清理尚未完成，请重新停止后再启动。'
+  if [ "$failed" -ne 0 ]; then
+    if [ "$route_failed" -eq 1 ]; then
+      startup_error '尚未确认旧网络规则已清理，请检查 IPv4 路由规则 17891 和 mesh.route 记录。未删除无法确认归属的规则。'
+    else
+      startup_error '共享服务清理尚未完成，请重新停止后再启动。'
+    fi
+  fi
   rm -f "$LOCK/pid"
   return "$failed"
 }

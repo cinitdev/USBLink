@@ -39,6 +39,11 @@ pub enum PrivilegedTask {
     UsbAccess {
         mesh_ip: String,
     },
+    UsbPortRepair {
+        target: crate::usb_ports::RepairTarget,
+        controller: String,
+        hub: String,
+    },
     SessionAccess {
         mesh_ip: String,
     },
@@ -212,6 +217,7 @@ fn dispatch(task: PrivilegedTask) -> Result<(), String> {
             Ok(())
         }
         PrivilegedTask::UsbAccess { mesh_ip } => configure_usb_access(&mesh_ip),
+        PrivilegedTask::UsbPortRepair { target, controller, hub } => crate::usb_ports::repair_elevated(target, &controller, &hub),
         PrivilegedTask::SessionAccess { mesh_ip } => configure_session_access(&mesh_ip),
         PrivilegedTask::UsbUnshare { usbipd, bus_id } => {
             ensure_success(run(&usbipd, &["unbind", "--busid", &bus_id])?)?;

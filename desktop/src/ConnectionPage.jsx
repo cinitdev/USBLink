@@ -8,7 +8,8 @@ import {
   Settings20Regular, UsbPlug20Regular,
 } from '@fluentui/react-icons';
 import { NetworkDevices } from './NetworkDevices.jsx';
-import { canUsePeer, isPeerPreparing, mountPresence } from './peer-state.mjs';
+import { mountedTabCount } from './network-devices.mjs';
+import { canUsePeer, enumerationProblem, isPeerPreparing, mountPresence } from './peer-state.mjs';
 import { sameDevice } from './usb-state.mjs';
 import { usbOccupancy } from './usb-occupancy.mjs';
 
@@ -18,6 +19,17 @@ function Choice({ checked, mixed, disabled, label, onChange }) {
 
 function StateLabel({ children, ready = false, pending = false }) {
   return <span className={`cx-state ${ready ? 'ready' : ''} ${pending ? 'pending' : ''}`}>{pending ? <ArrowClockwise20Regular className="spin" /> : <i className={`status-dot ${ready ? 'online' : ''}`} />}{children}</span>;
+}
+
+function PortRepair({ mount, snapshot, busy }) {
+  if (!snapshot.ready || snapshot.problem) return null;
+  if (!mount?.enumeration?.repairable && mount?.enumeration?.state !== 'hubFailure') return null;
+  const pending = busy === 'repair-port' && snapshot.repairing?.port === mount.port;
+  const occupied = snapshot.devices.length > 1;
+  return <small className="cx-port-repair">
+    {occupied ? '请先断开其他远程 USB，保留此设备' : `Windows 未识别端口 ${mount.port} 上的设备`}
+    <button className="cx-button" disabled={!!busy || occupied} onClick={() => snapshot.requestRepair(mount)}>{pending ? '修复中…' : '修复虚拟控制器'}</button>
+  </small>;
 }
 
 function Empty({ icon: Icon = UsbPlug20Regular, title, children }) {
@@ -34,12 +46,13 @@ function RemoteDevices({ devices, selected, setSelected, toggle, activeBusIds, b
       const disconnecting = !!mount && !!detachingDevice && mount.port === detachingDevice.port && sameDevice(mount, detachingDevice);
       const starting = busy === 'attach' && activeBusIds.includes(device.busId);
       const selectable = !unavailable && !busy && !device.attached && !occupancy?.blocked;
-      const connected = device.attached && connectionKnown;
-      const status = starting ? '正在连接' : disconnecting ? '正在断开' : connected ? '已连接' : peerProblem || (unavailable ? '状态待确认' : occupancy?.blocked || occupancy?.own ? occupancy.label : '可连接');
+      const problem = enumerationProblem(mount);
+      const connected = device.attached && connectionKnown && !problem;
+      const status = starting ? '正在连接' : disconnecting ? '正在断开' : connected ? '已连接' : (connectionKnown && problem) || peerProblem || (unavailable ? '状态待确认' : occupancy?.blocked || occupancy?.own ? occupancy.label : '可连接');
       return <div className={`cx-usb-row ${selected.has(device.busId) && !device.attached ? 'selected' : ''}`} key={device.busId} aria-busy={starting || disconnecting}>
         <Choice checked={selected.has(device.busId) && !device.attached} label={`选择 ${device.name}`} disabled={!selectable} onChange={() => toggle(device.busId)} />
         <span className="cx-usb-icon"><UsbPlug20Regular /></span>
-        <div className="cx-device-copy"><strong>{device.name}</strong><small>USB {device.busId}<span>·</span>{device.vidPid}</small>{occupancy?.blocked && !mount && <small className="cx-owner-detail">{occupancy.detail}</small>}</div>
+        <div className="cx-device-copy"><strong>{device.name}</strong><small>USB {device.busId}<span>·</span>{device.vidPid}</small><PortRepair mount={mount} snapshot={attached} busy={busy} />{occupancy?.blocked && !mount && <small className="cx-owner-detail">{occupancy.detail}</small>}</div>
         <StateLabel ready={connected || selectable} pending={starting || disconnecting}>{status}</StateLabel>
         {mount ? <button className="cx-button" disabled={!!busy} aria-label={`断开 ${device.name}`} onClick={() => stopDevice(mount)}>{disconnecting ? '正在断开…' : '断开'}</button> : <button className="cx-button accent" disabled={!selectable} title={occupancy?.blocked ? occupancy.detail : undefined} aria-label={`连接 ${device.name}`} onClick={() => attach([device.busId])}>{starting ? '正在连接…' : occupancy?.blocked ? occupancy.state === 'unknown' ? '待确认' : '已占用' : '连接设备'}</button>}
       </div>;
@@ -58,11 +71,15 @@ function MountedDevices({ snapshot, stopAll, stopDevice, detachingDevice, busy, 
       const presence = disconnecting ? '正在断开' : !known ? '状态待确认' : mountPresence(device, peers, networkReady);
       return <div className="cx-mount-row" key={`${device.host}|${device.port}`} aria-busy={disconnecting}>
         <span className="cx-mount-icon"><UsbPlug20Regular /></span>
-        <div className="cx-device-copy"><strong>{device.name}</strong><small>来自 {source?.name || device.host}{source?.name && <><span>·</span>{device.host}</>}</small><small>USB {device.busId}<span>·</span>本机端口 {device.port}</small><ConnectionPath peer={source}/><SharingClock peer={source} /></div>
+        <div className="cx-device-copy"><strong>{device.name}</strong><small>来自 {source?.name || device.host}{source?.name && <><span>·</span>{device.host}</>}</small><small>USB {device.busId}<span>·</span>本机端口 {device.port}</small><PortRepair mount={device} snapshot={snapshot} busy={busy} /><ConnectionPath peer={source}/><SharingClock peer={source} /></div>
         <StateLabel ready={presence === '已连接'} pending={disconnecting}>{presence}</StateLabel>
         <button className="cx-button" disabled={!!busy} onClick={() => stopDevice(device)} aria-label={`断开 ${device.name}（${device.host}，端口 ${device.port}）`}><PlugDisconnected20Regular />{disconnecting ? '正在断开…' : '断开'}</button>
       </div>;
-    })}</div> : <Empty icon={PlugConnected20Regular} title={known ? '还没有连接 USB 设备' : '正在确认 USB 连接'}>{known ? <><span>选择同一网络内的设备，连接后会显示在这里。</span><button className="cx-button accent" onClick={browse}>浏览网络设备</button></> : '读取到驱动状态后会自动更新'}</Empty>}
+    })}</div> : <Empty icon={PlugConnected20Regular} title={known ? '还没有连接 USB 设备' : '正在确认 USB 连接'}>{known ? <>
+      <span>选择同一网络内的设备，连接后会显示在这里。</span>
+      {networkReady && <button className="cx-button accent" onClick={browse}>浏览网络设备</button>}
+      <button className="text-action" disabled={!!busy} onClick={snapshot.checkIdlePorts}>{busy === 'check-ports' ? '正在检查虚拟控制器…' : busy === 'repair-port' ? '正在修复虚拟控制器…' : '检查虚拟控制器'}</button>
+    </> : '读取到驱动状态后会自动更新'}</Empty>}
   </section>;
 }
 
@@ -88,7 +105,7 @@ export function ConnectionPage({ activeBusIds, joinProblem, hidePairingCode, ope
   const unavailable = !mesh.running || !canUsePeer(selectedPeer) || !!remoteProblem || !attached.ready || !!attached.problem;
   const preparing = isPeerPreparing(selectedPeer) && !remoteProblem && !attached.problem;
   const peerProblem = selectedPeer && (!selectedPeer.online ? '对方离线' : preparing ? '手机正在准备共享' : selectedPeer.usbReady === false ? '共享未就绪' : '');
-  const tabs = [{ id: 'network', label: '网络设备', count: peers.length }, { id: 'mounted', label: '已连接', count: attached.devices.length }];
+  const tabs = [{ id: 'network', label: '网络设备', count: peers.length }, { id: 'mounted', label: '已连接', count: mountedTabCount(attached) }];
   const togglePanel = name => { hidePairingCode(); setPanel(current => current === name ? '' : name); };
   const mounted = <MountedDevices snapshot={attached} stopAll={stopAll} stopDevice={stopDevice} detachingDevice={detachingDevice} busy={busy} peers={peers} networkReady={mesh.running} browse={() => setView('network')} />;
   let sourceContent;

@@ -23,8 +23,12 @@ await fs.writeFile(path.join(temp,'common.sh'),common);
 await fs.writeFile(path.join(temp,'ip'),`#!/bin/sh
 printf '%s\\n' "$*" >> ${quote(dir+'/ip.log')}
 case "$*" in
-  '-4 rule del '*) [ ! -f ${quote(dir+'/rule-present')} ];;
+  '-4 rule del '*) [ -f ${quote(dir+'/allow-delete')} ] || exit 1
+    rm -f ${quote(dir+'/rule-present')};;
   '-4 rule show') [ ! -f ${quote(dir+'/deny-network')} ] || exit 1
+    [ ! -f ${quote(dir+'/empty-network')} ] || exit 0
+    echo '0: from all lookup local'
+    [ ! -f ${quote(dir+'/foreign')} ] || echo '17891: from all to 10.126.126.0/24 fwmark 1 lookup main'
     [ ! -f ${quote(dir+'/rule-present')} ] || echo '17891: from all to 10.126.126.0/24 lookup main';;
   *) exit 1;;
 esac
@@ -114,13 +118,47 @@ check stop_record "$STATE/mesh.pid" mesh
 check clear_rpc_rule
 check grep -Fq -- '-D OUTPUT -d 127.0.0.1/32 -p tcp --dport 15891 -m owner ! --uid-owner 0 -m comment --comment usblink-mobile-rpc -j REJECT' "$FIXTURE/iptables.log"
 
+mkdir -p "$STATE/runtime"
+printf '%015d' 0 | tr '0' '\000' > "$STATE/runtime/mesh.route"
+printf '%0463d' 0 | tr '0' '\000' > "$STATE/runtime/mesh.toml"
+check clear_route
+check test ! -e "$STATE/runtime/mesh.route"
+check test "$(wc -c < "$STATE/runtime/mesh.toml")" -eq 463
+check no grep -q 'rule del' "$FIXTURE/ip.log"
+rm -f "$STATE/runtime/mesh.toml"
+rmdir "$STATE/runtime"
+
+for input in '' '10.126.' '0.0.0.0/0' '10.126.126.0/24'; do
+  printf '%s' "$input" > "$STATE/mesh.route"
+  check clear_route
+  check test ! -e "$STATE/mesh.route"
+done
+check no grep -q 'rule del' "$FIXTURE/ip.log"
+printf '\000\000' > "$STATE/mesh.route"
+for marker in deny-network empty-network rule-present; do
+  : > "$FIXTURE/$marker"
+  check no clear_route
+  check test -f "$STATE/mesh.route"
+  rm -f "$FIXTURE/$marker"
+done
+: > "$FIXTURE/rule-present"
+printf '10.126.\000126.0/24' > "$STATE/mesh.route"
+check no clear_route
 printf '0.0.0.0/0\n' > "$STATE/mesh.route"
 check no clear_route
-check test ! -f "$FIXTURE/ip.log"
 printf '10.126.126.0/24\n' > "$STATE/mesh.route"
+: > "$FIXTURE/foreign"
+check no clear_route
+rm -f "$FIXTURE/rule-present"
+check no clear_route
+check no grep -q 'rule del' "$FIXTURE/ip.log"
+rm -f "$FIXTURE/foreign"
+: > "$FIXTURE/rule-present"
+: > "$FIXTURE/allow-delete"
 check clear_route
 check test ! -f "$STATE/mesh.route"
-check test "$(cat "$FIXTURE/ip.log")" = '-4 rule del priority 17891 to 10.126.126.0/24 lookup main'
+check test "$(grep 'rule del' "$FIXTURE/ip.log")" = '-4 rule del priority 17891 to 10.126.126.0/24 lookup main'
+rm -f "$FIXTURE/allow-delete"
 printf '10.126.126.0/24\n' > "$STATE/mesh.route"
 : > "$FIXTURE/rule-present"
 check no clear_route

@@ -39,6 +39,16 @@ public final class MeshObservationTestMain {
     }
     private static void initialObservation()throws Exception {
         try(Fixture f=new Fixture()) {
+            String pairing=f.mesh.pairingCode();
+            Path config=f.dir.resolve("mesh.toml");
+            Files.write(config,new byte[463]);
+            Files.write(f.dir.resolve("mesh.toml.new"),new byte[1024]);
+            f.ready();
+            String rebuilt=Files.readString(config);
+            check(rebuilt.contains("[network_identity]") && rebuilt.indexOf(0)<0,"Rebuild zero-filled runtime configuration after power loss");
+            check(pairing.equals(f.mesh.pairingCode()) && f.starts==1,"Retain the network and start exactly one mesh");
+        }
+        try(Fixture f=new Fixture()) {
             f.rpc="no-relay";f.start();f.mesh.tick();
             check(Fixture.IP.equals(f.mesh.localIp()) && Boolean.TRUE.equals(f.mesh.status().get("running")),"Cold start without a relay accepts a verified local interface and route");
             check(Boolean.FALSE.equals(f.mesh.status().get("relayConnected")) && f.mesh.status().get("problem")==null,"Offline local readiness never invents a relay handshake");

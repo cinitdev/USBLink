@@ -1,20 +1,59 @@
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::time::Duration;
 
-use crate::{classify, ensure_success, find_executable, safe_remote_name, UsbDevice};
+use crate::{classify, ensure_success, find_executable, safe_remote_name, usb_ports, UsbDevice};
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AttachedDevice {
     pub(crate) host: String,
     pub(crate) port: u16,
+    pub(crate) enumeration: usb_ports::Enumeration,
     #[serde(flatten)]
     device: UsbDevice,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MountTarget {
+    pub(crate) host: String,
+    pub(crate) bus_id: String,
+    pub(crate) vid_pid: String,
+    pub(crate) port: u16,
+}
+
+impl MountTarget {
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        crate::validate_host(&self.host)?;
+        crate::validate_bus_id(&self.bus_id)?;
+        if !(1..=255).contains(&self.port)
+            || !Regex::new(r"^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$")
+                .unwrap()
+                .is_match(&self.vid_pid)
+        {
+            return Err("USB 挂载标识无效，请刷新后重试".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn matches(&self, device: &AttachedDevice) -> bool {
+        device.matches_identity(&self.host, &self.bus_id, &self.vid_pid)
+    }
+
+    pub(crate) fn current<'a>(&self, devices: &'a [AttachedDevice]) -> Option<&'a AttachedDevice> {
+        devices
+            .iter()
+            .find(|device| device.port == self.port && self.matches(device))
+    }
+}
+
 impl AttachedDevice {
+    pub(crate) fn vid_pid(&self) -> &str {
+        &self.device.vid_pid
+    }
+
     pub(crate) fn matches(&self, host: &str, bus_id: &str) -> bool {
         self.host.eq_ignore_ascii_case(host) && self.device.bus_id == bus_id
     }
@@ -30,7 +69,23 @@ pub(crate) fn list() -> Result<Vec<AttachedDevice>, String> {
 
 pub(crate) fn list_with_timeout(timeout: Duration) -> Result<Vec<AttachedDevice>, String> {
     let executable = find_executable("usbip.exe").ok_or("未安装 usbip-win2")?;
-    let content = ensure_success(crate::process::run(&executable, &["port"], timeout)?)?;
+    let mut devices = read_ports(&executable, timeout)?;
+    // A failed PnP query must never hide a driver mount from disconnect or cleanup.
+    if !devices.is_empty() {
+        if let Some(hub) = usb_ports::Hub::read() {
+            for device in &mut devices {
+                device.enumeration = hub.enumeration(device.port, &device.device.vid_pid);
+            }
+        }
+    }
+    Ok(devices)
+}
+
+pub(crate) fn read_ports(
+    executable: &std::path::Path,
+    timeout: Duration,
+) -> Result<Vec<AttachedDevice>, String> {
+    let content = ensure_success(crate::process::run(executable, &["port"], timeout)?)?;
     parse(&content)
 }
 
@@ -76,6 +131,7 @@ pub(crate) fn parse(content: &str) -> Result<Vec<AttachedDevice>, String> {
         devices.push(AttachedDevice {
             host,
             port,
+            enumeration: usb_ports::Enumeration::Unknown,
             device: UsbDevice {
                 bus_id: source[3].to_string(),
                 detail: classify(&name, &vid_pid),
