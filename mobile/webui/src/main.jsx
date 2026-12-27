@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { createRoot } from 'react-dom/client';
 import { Phone24Regular, Phone24Filled, Link24Regular, Link24Filled, History24Regular, History24Filled, Settings24Regular, Settings24Filled, UsbPlug24Regular, ArrowSync20Regular, Checkmark20Regular, Dismiss20Regular, ChevronRight20Regular, Info20Regular } from '@fluentui/react-icons';
 import { createClient } from './api.mjs';
-import { createRequestFlow, createStatusPolling, pollDelay } from './request-flow.mjs';
+import { createRequestFlow, createStatusPolling, pollDelay, sharingActionDisabled } from './request-flow.mjs';
 import { CommandHistory } from './history.jsx';
 import { HomeDebugControls } from './home-debug.jsx';
 import { AdbdRootControl } from './adb-root.jsx';
@@ -47,6 +47,7 @@ function App() {
   const lastStatus = useRef(null);
   const lastStatusJson = useRef('');
   const failures = useRef(0);
+  const pendingSnapshot = useRef(false);
   const manualRefresh = useRef(false);
   const wake = useRef(() => {});
   const observed = useRef(0);
@@ -63,10 +64,18 @@ function App() {
         const json = JSON.stringify(next);
         // A heartbeat with unchanged data must not redraw every row and icon.
         if (json !== lastStatusJson.current) { lastStatusJson.current = json; setStatus(next); }
-        lastStatus.current = next; failures.current = 0; setStale(false); setError(''); setLoading(false);
+        lastStatus.current = next; failures.current = 0; pendingSnapshot.current = false;
+        if (next.sharing.state === 'error') setNotice('');
+        setStale(false); setError(''); setLoading(false);
         observed.current = Date.now(); polling?.confirmed();
       },
-      onReadError(cause) { failures.current++; setError(cause.message); setStale(true); setLoading(false); },
+      onReadError(cause) {
+        failures.current++;
+        pendingSnapshot.current = cause.code === 'STATUS_PENDING';
+        setNotice(''); setStale(true);
+        if (pendingSnapshot.current && failures.current === 1) return;
+        setError(cause.message); setLoading(false);
+      },
       onPending(action, payload) {
         setBusy(action);
         if (action) { setPendingEnabled(payload.enabled === true); setActionError(''); setNotice(''); }
@@ -76,9 +85,9 @@ function App() {
     });
     flow.current = requests;
     polling = createStatusPolling({
-      read: requests.read, delay: () => pollDelay(lastStatus.current, failures.current),
+      read: requests.read, delay: () => pollDelay(lastStatus.current, failures.current, pendingSnapshot.current),
       visible: () => !document.hidden, available: () => client.available,
-      expire: () => setStale(true),
+      expire: () => { setNotice(''); setStale(true); },
     });
     wake.current = () => polling.wake(2000);
     const onVisible = () => {
@@ -130,7 +139,7 @@ function App() {
         {page === 'devices' && <>
           <DeviceOverview
             enableBlocked={usbDebugging === true ? '' : usbDebugging === false ? '请先开启下方 USB 调试，再开启共享' : '正在确认 USB 调试，确认开启后才能共享'}
-            device={s?.device} sharing={sharing} stale={stale} disabled={disabled}
+            device={s?.device} sharing={sharing} stale={stale} disabled={sharingActionDisabled(s, stale, busy, unavailable)}
             busy={busy} busyMessage={busyMessage} usbMode={usbMode} sessions={sessions}
             statusLabel={statusLabels[sharing.state] || '服务不可用'}
             onConnections={() => setPage('connections')}

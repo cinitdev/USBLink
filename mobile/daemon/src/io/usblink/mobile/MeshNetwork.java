@@ -7,6 +7,7 @@ public interface MeshNetwork {
     String create() throws IOException;
     void join(String code) throws IOException;
     String pairingCode() throws IOException;
+    default void setEngine(String engine)throws IOException{throw new IOException("当前模块不支持切换组网核心");}
     void leave() throws IOException;
     void setRelay(String relay) throws IOException;
     void setEnabled(boolean enabled) throws IOException;

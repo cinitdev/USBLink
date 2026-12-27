@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 // Exercise the production transaction with ordinary fixture directories. Only
@@ -16,6 +16,8 @@ const customize = (await fs.readFile(path.join(root, 'module/customize.sh'), 'ut
 await fs.mkdir(path.join(root, 'build'), { recursive: true });
 const oldId = 'a'.repeat(32), nextId = 'b'.repeat(32);
 let cases = ['flash-only', 'pending-0.3.48', 'ksu', 'legacy-active', 'first-install', 'first-install-again', 'same-version', 'repeat-zip', 'ksu-newer-install',
+  'downgrade', 'stale-prepared', 'manual-copy', 'stale-corrupt-live', 'quiesced-other', 'stale-build',
+  'ksu-overlay', 'extra-live-binary', 'extra-staged-id', 'invalid-live-id', 'runtime-id', 'stopped-then-failed', 'lock-still-held',
   'offline', 'image-manager', 'manager-failure', 'incomplete-stage', 'corrupt-payload', 'stop-failure', 'startup-failure', 'swap-failure',
   'partial-copy-resume', 'interrupted-after-swap', 'update-busy', 'disabled', 'symlink-payload', 'label-failure'];
 if (process.platform === 'linux') cases.push('installer-exit');
@@ -48,6 +50,7 @@ exec ${shell} --noprofile --norc -c 'program=$(cat "$0") || exit 1; eval "$progr
     .replace(interruptionPoint, `if [ -f ${quote(state + '/interrupt-swap')} ]; then rm -f ${quote(state + '/interrupt-swap')}; exit 137; fi\n${interruptionPoint}`);
   await write(path.join(temp, 'mounts'), '');
   const realRuntime = name === 'installer-exit';
+  const deviceId = 'e2db6e3d-22c8-49ef-aef6-6f41e75255cd';
   let common = `STATE=${quote(state)}
 id() { printf '0\\n'; }
 chcon() { [ ! -f ${quote(state + '/label-fail')} ]; }
@@ -58,6 +61,7 @@ lock_control() { return 0; }
 runtime_workers_absent() { [ ! -f ${quote(state + '/workers-alive')} ]; }
 state_live() { printf '%s/%s\\n' "$STATE" "$1"; }
 owned_record() { [ -f ${quote(state + '/running')} ]; }
+daemon_started() { [ "$(cat "$STATE/running" 2>/dev/null)" = "$1" ]; }
 `;
   await write(path.join(temp, 'busybox'), `#!/bin/sh
 case "$1" in
@@ -70,14 +74,31 @@ esac
 build=$(sed -n 's/^buildId=//p' "\${0%/*}/build.prop")
 [ "$build" != ${quote(nextId)} ] || [ ! -f ${quote(state + '/start-fail')} ] || exit 1
 printf '%s\\n' "$build" > ${quote(state + '/running')}
+[ ! -f ${quote(state + '/stale-build')} ] || printf '%s\\n' ${quote(oldId)} > ${quote(state + '/running')}
+${name === 'runtime-id' ? `printf '%s' ${quote(deviceId)} > ${quote(active + '/bin/device_id')}` : ''}
 printf 'service started\\n'
 `;
   let stop = `#!/bin/sh
 printf 'stop\\n' >> ${quote(state + '/operations')}
 [ ! -f ${quote(state + '/stop-fail')} ] || exit 1
 rm -f ${quote(state + '/running')} ${quote(state + '/workers-alive')}
+if [ -f ${quote(state + '/stop-incomplete')} ]; then
+  : > ${quote(state + '/stopping')}
+  exit 1
+fi
 `;
   const swap = `#!/bin/sh
+if [ "$1" = daemon-owner ]; then
+  if [ -f ${quote(state + '/lock-still-held')} ]; then echo 1234; else echo 0; fi
+  exit 0
+fi
+if [ "$1" = start-service ]; then
+  rm -f ${quote(state + '/stopping')}
+  sed -n 's/^buildId=//p' ${quote(active + '/build.prop')} > ${quote(state + '/running')}
+  echo 123
+  exit 0
+fi
+if [ "$1" = workers-absent ]; then [ ! -f ${quote(state + '/workers-alive')} ]; exit $?; fi
 if [ "$1" = watch-ksud ]; then
   printf '%s\\n' "$2" "$3" > ${quote(state + '/watch')}
   exit $?
@@ -88,11 +109,10 @@ fi
 mv ${quote(active)} ${quote(work + '/exchange-temp')} && mv ${quote(work + '/candidate')} ${quote(active)} && mv ${quote(work + '/exchange-temp')} ${quote(work + '/candidate')} || exit 4
 `;
   let status = `#!/bin/sh
-[ -f ${quote(state + '/running')} ] || exit 1
-build=$(cat ${quote(state + '/running')})
-printf '{"ok":true,"data":{"buildId":"%s"}}\\n' "$build"
+echo 'unexpected status call' >> ${quote(state + '/waited-for-status')}
+exit 1
 `;
-  const isKsu = ['ksu', 'ksu-newer-install'].includes(name);
+  const isKsu = ['ksu', 'ksu-newer-install', 'ksu-overlay'].includes(name);
   const nativeKsu = (isKsu || realRuntime) && process.platform === 'linux' && process.getuid() === 0;
   let supervisor = '#!/bin/sh\n';
   let service = '#!/bin/sh\n';
@@ -109,20 +129,38 @@ printf '{"ok":true,"data":{"buildId":"%s"}}\\n' "$build"
 find_flock() { BUSYBOX=${quote(dir + '/busybox')}; }
 chcon() { return 0; }
 clear_rpc_rule() { return 0; }
+restore_adb() {
+  [ -f "$STATE/slow-restore" ] || return 0
+  ${pythonPath} ${quote(dir + '/restore.py')} --nice-name=usblink-restore "$STATE" 8>&- 9>&-
+}
 `;
+    // Model the real restore-adb helper: it runs synchronously in the old
+    // supervisor, holds daemon.lock and has its own 8s restoration deadline.
+    await write(path.join(temp, 'restore.py'), `import fcntl, os, pathlib, sys, time
+state = pathlib.Path(sys.argv[-1])
+parent = os.getppid()
+with (state / "daemon.lock").open("a+") as lock:
+    fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    time.sleep(6)
+    (state / "restore-result").write_text("completed" if os.getppid()==parent else "orphaned")
+    (state / "slow-restore").unlink()
+`);
     action = platform(await source('action.sh'));
     stop = platform(await source('bin/stop.sh'));
     status = platform(await source('bin/usblinkctl'));
     service = platform(await source('service.sh'));
     supervisor = platform(await source('bin/supervise.sh')).replaceAll(pythonPath + ' / --nice-name=usblink-mobile',
       pythonPath + ' ' + quote(dir + '/daemon.py') + ' / --nice-name=usblink-mobile');
-    await write(path.join(temp, 'daemon.py'), `import json, os, pathlib, sys, time
+    await write(path.join(temp, 'daemon.py'), `import fcntl, json, os, pathlib, sys, time
 module, state = map(pathlib.Path, sys.argv[-2:])
 pid = os.getpid()
+lock = (state / "daemon.lock").open("a+")
+fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 stamp = pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].split()[19]
 boot = pathlib.Path("/proc/sys/kernel/random/boot_id").read_text().strip()
 build = dict(line.split("=", 1) for line in (module / "build.prop").read_text().splitlines())["buildId"]
 snapshot = state / "runtime/status.snapshot"
+while not (state / "allow-status").exists(): time.sleep(0.02)
 while True:
     uptime = int(float(pathlib.Path("/proc/uptime").read_text().split()[0]))
     tmp = snapshot.with_suffix(".new")
@@ -156,7 +194,8 @@ while True:
     await write(local(base + '/customize.sh'), '#!/bin/sh\n');
     await write(local(base + '/README.md'), 'fixture readme');
   }
-  const version = '0.3.50', oldVersion = name === 'same-version' ? version : '0.3.47';
+  const version = '0.4.7', oldVersion = name === 'same-version' ? version : name === 'downgrade' ? '0.4.8' :
+    name === 'ksu-overlay' ? '0.4.6' : '0.4.3';
   const live = file => local(active + '/' + file);
   const staged = file => local(pending + '/' + file);
   const data = file => local(state + '/' + file);
@@ -194,6 +233,32 @@ while True:
     await write(staged('customize.sh'), adapt(customize));
   };
   await extract();
+  const overlay = ['ksu-overlay', 'extra-live-binary', 'invalid-live-id'].includes(name);
+  if (overlay || ['stale-prepared', 'manual-copy', 'stale-corrupt-live', 'quiesced-other'].includes(name)) {
+    // The installed application is newer than a stale, pre-exchange transaction.
+    // A manual file copy may have left the old directory inode unchanged too.
+    const prior = overlay || name === 'manual-copy' ? oldId : 'c'.repeat(32);
+    await packageAt(work + '/candidate', prior, prior === oldId ? oldVersion : '0.4.1');
+    await write(data('runtime/update-origin/module.prop'), 'version=0.3.51\n');
+    await write(data('runtime/module-update/target'), prior + '\n');
+    await write(data('runtime/module-update/prepared'), '');
+    await write(data('runtime/module-update/new-directory'), '1:2\n');
+    await write(data('runtime/module-update/old-directory'), '1:3\n');
+    if (name === 'stale-corrupt-live') await write(live('webroot/index.html'), 'incomplete');
+    if (name === 'quiesced-other') await write(data('runtime/module-update/quiesce'), '');
+    if (overlay) {
+      await write(live('.usblink-installing'), '16418 3253925\n');
+      await write(live('bin/device_id'), name === 'invalid-live-id' ? 'invalid' : deviceId);
+      for (const file of ['EasyTier-NOTICE.md','EasyTier-manifest.json','LICENSE-EasyTier.txt','LICENSE-GPL-3.0.txt']) {
+        await write(live('licenses/' + file), 'previous license');
+      }
+      if (name === 'extra-live-binary') await write(live('bin/unrecognized'), 'unexpected');
+    }
+  }
+  if (name === 'extra-staged-id') await write(staged('bin/device_id'), deviceId);
+  if (['stopped-then-failed', 'lock-still-held'].includes(name)) await write(data('stop-incomplete'), '');
+  if (name === 'lock-still-held') await write(data('lock-still-held'), '');
+  if (name === 'stale-build') await write(data('stale-build'), '');
   await write(data('config/sharing.json'), 'keep-sharing');
   await write(data('history/adb-history.db'), 'keep-history');
   await write(local(dir + '/adb/modules/another-module/update'), 'other-module');
@@ -244,6 +309,17 @@ ${shell} ${quote(active + '/bin/hot-update.sh')} finish-ksud "$build" "$generati
     };
     try {
       assert.equal(result.status, 0, result.stdout + result.stderr);
+      // The service has an actual process and POSIX lock but no status or
+      // network yet. Both the flash and a subsequent Action must succeed.
+      await absent(data('runtime/status.snapshot'));
+      const daemon = (await read(data('runtime/daemon.pid'))).split(' ')[0];
+      const owner = () => spawnSync(live('bin/module-swap'), ['daemon-owner'], { encoding: 'utf8' }).stdout.trim();
+      assert.equal(owner(), daemon);
+      const actionResult = spawnSync(bash, [live('action.sh')], { encoding: 'utf8', timeout: 2500 });
+      assert.equal(actionResult.status, 0, actionResult.stdout + actionResult.stderr);
+      assert.match(actionResult.stdout, /后台进程已启动/);
+      assert.equal(owner(), daemon, 'Action must not start a second daemon');
+      await write(data('allow-status'), '');
       // Managers may close their session/process group after the install shell.
       // Exercise actual action/supervise/status scripts across that boundary.
       try { process.kill(-result.pid, 'SIGHUP'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
@@ -261,7 +337,44 @@ ${shell} ${quote(active + '/bin/hot-update.sh')} finish-ksud "$build" "$generati
         });
         assert.notEqual(target, state + '/manager-descriptor', 'The service must close inherited installer descriptors');
       }
+      // Switch both ways with a live lock holder. Do not let either target
+      // publish a snapshot until the installer itself has already returned.
+      await fs.rm(data('allow-status'));
+      await write(data('slow-restore'), '');
+      for (const [target, release, previous] of [[oldId,oldVersion,nextId],[nextId,version,oldId]]) {
+        const last = owner();
+        assert.notEqual(last, '0');
+        await packageAt(pending, target, release);
+        await write(staged('customize.sh'), adapt(customize));
+        const update = flash();
+        assert.equal(update.status, 0, update.stdout + update.stderr);
+        assert.equal(await read(data('restore-result')), 'completed');
+        assert.equal(await read(live('lib/usblink-daemon.jar')), target);
+        assert.equal(await read(data('backups/module-update/previous/lib/usblink-daemon.jar')), previous);
+        const current = (await read(data('runtime/daemon.pid'))).split(' ')[0];
+        assert.notEqual(current, last);
+        for (let step=0; step<30 && owner()==='0'; step++) await new Promise(resolve=>setTimeout(resolve,20));
+        assert.equal(owner(),current);
+        await absent(local(pending));
+        await absent(live('update'));
+        await absent(local(work));
+      }
+      await write(data('allow-status'), '');
       stopService();
+      assert.equal(owner(), '0', 'The old controller must release its Java-compatible lock');
+      // Older supervisors could remove daemon.pid before the process let go
+      // of daemon.lock. Exercise the real F_GETLK fallback without a PID file.
+      await absent(data('runtime/daemon.pid'));
+      const orphan = spawn('/usr/bin/python3', [dir + '/daemon.py', '/', '--nice-name=usblink-mobile',
+        'io.usblink.mobile.Main', 'serve', active, state], { stdio: 'ignore' });
+      try {
+        for (let step=0; step<50 && owner()==='0'; step++) await new Promise(resolve=>setTimeout(resolve,20));
+        assert.equal(owner(), String(orphan.pid));
+        stopService();
+        assert.equal(owner(), '0', 'Stop must recover the verified unrecorded controller before restoring ADB');
+      } finally {
+        if (orphan.exitCode === null && orphan.signalCode === null) orphan.kill();
+      }
       const boot = spawnSync(bash, [live('service.sh')], { encoding: 'utf8', timeout: 5000 });
       assert.equal(boot.status, 0, boot.stderr);
       let bootStatus;
@@ -289,7 +402,33 @@ ${shell} ${quote(active + '/bin/hot-update.sh')} finish-ksud "$build" "$generati
     result = flash();
   }
   const detail = name + '\n' + result.stdout + result.stderr;
-  const failures = ['manager-failure', 'incomplete-stage', 'corrupt-payload', 'stop-failure', 'startup-failure', 'swap-failure', 'update-busy', 'disabled', 'symlink-payload', 'label-failure'];
+  const failures = ['manager-failure', 'incomplete-stage', 'corrupt-payload', 'stop-failure', 'startup-failure', 'swap-failure', 'update-busy', 'disabled', 'symlink-payload', 'label-failure', 'stale-corrupt-live', 'quiesced-other', 'stale-build'];
+  await absent(data('waited-for-status'));
+  failures.push('extra-live-binary', 'extra-staged-id', 'invalid-live-id', 'stopped-then-failed', 'lock-still-held');
+  if (name === 'lock-still-held') {
+    await absent(data('running'));
+    await fs.access(data('stopping'));
+    await fs.access(data('runtime/module-update/prepared'));
+  }
+  if (name === 'stopped-then-failed') {
+    assert.equal(await read(data('running')), oldId + '\n', detail);
+    await absent(data('stopping'));
+    await absent(data('runtime/module-update/quiesce'));
+  }
+  if (name === 'ksu-overlay') {
+    assert.equal(result.status, 0, detail);
+    assert.equal(await read(live('bin/device_id')), deviceId);
+    await absent(live('licenses/EasyTier-NOTICE.md'));
+    await absent(live('.usblink-installing'));
+  }
+  if (['stale-prepared', 'manual-copy', 'ksu-overlay'].includes(name)) {
+    await fs.access(data('backups/module-update/interrupted/module-update/prepared'));
+    assert.equal(await read(data('backups/module-update/interrupted/update-origin/module.prop')), 'version=0.3.51\n');
+  }
+  if (['stale-corrupt-live', 'quiesced-other', 'extra-live-binary', 'invalid-live-id'].includes(name)) {
+    await fs.access(data('runtime/module-update/prepared'));
+    await absent(data('backups/module-update/interrupted'));
+  }
   if (firstInstall) {
     assert.equal(result.status, 0, detail);
     assert.match(result.stdout, /首次安装.*重启/, detail);
@@ -311,14 +450,14 @@ ${shell} ${quote(active + '/bin/hot-update.sh')} finish-ksud "$build" "$generati
     assert.notEqual(result.status, 0, detail);
     assert.equal(await read(live('lib/usblink-daemon.jar')), oldId, detail);
     if (name === 'manager-failure') assert.equal(result.status, 27);
-    if (name === 'startup-failure') {
+    if (name === 'startup-failure' || name === 'stale-build') {
       assert.match(result.stderr, /已恢复刷入前的文件/, detail);
       assert.equal(await read(live('module.prop')), `id=usblink-mobile\nversion=${oldVersion}\n`);
       assert.equal(await read(data('running')), oldId + '\n');
       await absent(local(pending)); // A reboot cannot reinstall the rejected generation.
       await fs.access(local(work + '/candidate'));
     }
-    if (!['stop-failure', 'startup-failure', 'swap-failure'].includes(name)) await absent(data('operations'));
+    if (!['stop-failure', 'stopped-then-failed', 'lock-still-held', 'startup-failure', 'swap-failure', 'stale-build'].includes(name)) await absent(data('operations'));
   } else {
     assert.equal(result.status, 0, detail);
     assert.equal(await read(live('lib/usblink-daemon.jar')), nextId, detail);

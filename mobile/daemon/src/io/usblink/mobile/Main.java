@@ -56,7 +56,7 @@ public final class Main {
                 AdbHistory history=new AdbHistory(state,AndroidHistoryDatabase::new);
                 ConnectionEvents events=new ConnectionEvents(state,AndroidHistoryDatabase::new);
                 ComputerAccess access=new ComputerAccess(state,AndroidHistoryDatabase::new);
-                Controller controller=new Controller(platform,new MeshManager(state,module,Json.string(platform.device(),"name")),new SharingStore(state,TransportFactory.USB?3:2),TransportFactory.create(platform,history),version)) {
+                Controller controller=new Controller(platform,new EmbeddedNetwork(state,module,Json.string(platform.device(),"name")),new SharingStore(state,TransportFactory.USB?3:2),TransportFactory.create(platform,history),version)) {
                 controller.events(events);
                 controller.access(access);
                 ScheduledExecutorService deadlines=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"usblink-deadline");t.setDaemon(true);return t;});

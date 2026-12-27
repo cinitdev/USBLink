@@ -3,7 +3,13 @@ export function isStatus(value) {
 }
 export function isHistory(value) { return Array.isArray(value?.entries) && typeof value?.epoch === 'string' && typeof value?.hasMore === 'boolean'; }
 
-export function pollDelay(status, failures = 0) {
+// A stale observation can authorize only a one-way request to stop sharing.
+export function sharingActionDisabled(status, stale, busy, unavailable) {
+  return !!busy || unavailable || !status?.sharing || (stale && status.sharing.enabled !== true);
+}
+
+export function pollDelay(status, failures = 0, pending = false) {
+  if (pending && failures === 1) return 600;
   if (failures) return Math.min(15000, 2000 * 2 ** Math.min(failures - 1, 3));
   return status?.sharing?.enabled || ['starting', 'waiting_system', 'waiting_network'].includes(status?.sharing?.state) || (status?.mesh?.configured && !status.mesh.running && !status.mesh.paused) ? 2000 : 5000;
 }

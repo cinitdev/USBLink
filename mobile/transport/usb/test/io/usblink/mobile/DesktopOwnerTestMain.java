@@ -12,13 +12,13 @@ public final class DesktopOwnerTestMain {
         InetAddress source=InetAddress.getByName("127.0.0.2");
         if(args.length==2 && args[0].equals("--query-transport")) {
             if(DesktopOwner.queryTransport(InetAddress.getLoopbackAddress(),source,Integer.parseInt(args[1]),key,51001,3240)==null)
-                throw new AssertionError("Rust desktop transport response was rejected");
-            System.out.println("PASS: Rust desktop / Java module transport protocol");return;
+                throw new AssertionError("C++ desktop transport response was rejected");
+            System.out.println("PASS: C++ desktop / Java module transport protocol");return;
         }
         if(args.length==2 && args[0].equals("--query")) {
             if(DesktopOwner.query(InetAddress.getLoopbackAddress(),source,Integer.parseInt(args[1]),key)==null)
-                throw new AssertionError("Rust desktop owner response was rejected");
-            System.out.println("PASS: Rust desktop / Java module owner protocol");return;
+                throw new AssertionError("C++ desktop owner response was rejected");
+            System.out.println("PASS: C++ desktop / Java module owner protocol");return;
         }
         for(String mode:new String[]{"valid","wrong-key","replayed","invalid-phase","legacy"}) {
             try(ServerSocket server=new ServerSocket(0,1,InetAddress.getLoopbackAddress())) {

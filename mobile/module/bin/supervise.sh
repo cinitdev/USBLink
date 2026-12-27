@@ -48,7 +48,9 @@ finish() {
   failed=0
   stop_record "$DAEMON_PID" daemon || failed=1
   stop_record "$MESH_PID" mesh || failed=1
-  restore_adb || failed=1
+  if [ "$failed" -eq 0 ]; then
+    wait_daemon_exit "$MODDIR/bin/module-swap" "$DAEMON_PID" && restore_adb || failed=1
+  fi
   if [ "$failed" -eq 0 ]; then
     clear_route || { failed=1; route_failed=1; }
     clear_rpc_rule || failed=1
@@ -71,7 +73,9 @@ while [ -d "$MODDIR" ] && [ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" 
   restore_adb || startup_error '系统调试配置尚未恢复，请在 WebUI 关闭共享重试。'
   if [ -f "$DAEMON_LOG" ]; then mv -f "$DAEMON_LOG" "$PREV_LOG"; fi
   if [ -f "$DAEMON_ERR" ]; then mv -f "$DAEMON_ERR" "$PREV_ERR"; fi
-  CLASSPATH="$MODDIR/lib/usblink-daemon.jar" /system/bin/app_process / --nice-name=usblink-mobile io.usblink.mobile.Main serve "$MODDIR" "$STATE" > "$DAEMON_LOG" 2> "$DAEMON_ERR" 8>&- 9>&- &
+  build=$(sed -n 's/^buildId=\([0-9a-f]*\)$/\1/p' "$MODDIR/build.prop")
+  [ "${#build}" -eq 32 ] || { startup_error '模块构建标识无效，请重新刷入完整安装包。'; finish; exit 1; }
+  USBLINK_BUILD_ID="$build" CLASSPATH="$MODDIR/lib/usblink-daemon.jar" /system/bin/app_process / --nice-name=usblink-mobile io.usblink.mobile.Main serve "$MODDIR" "$STATE" > "$DAEMON_LOG" 2> "$DAEMON_ERR" 8>&- 9>&- &
   child=$!
   write_record "$DAEMON_PID" "$child" || { startup_error '无法保存后台进程状态，启动已取消。'; finish; exit 1; }
   exec 8>&-

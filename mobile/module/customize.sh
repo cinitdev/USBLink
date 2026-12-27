@@ -31,7 +31,8 @@ usblink_prepare_flash() {
     MODULE_HOT_INSTALL_REQUEST=false
   fi
   USBLINK_BUILD=$(sed -n 's/^buildId=//p' "$USBLINK_STAGE/build.prop")
-  /system/bin/sh "$USBLINK_STAGE/bin/hot-update.sh" prepare "$$" "$USBLINK_BUILD" || {
+  # KernelSU's install screen may only show stdout. Keep the exact reason.
+  /system/bin/sh "$USBLINK_STAGE/bin/hot-update.sh" prepare "$$" "$USBLINK_BUILD" 2>&1 || {
     if [ "$?" -eq 75 ]; then
       ui_print "管理器将正式模块放在独立镜像，此次更新已暂存，需重启应用。"
       return 0
@@ -50,7 +51,7 @@ usblink_prepare_flash() {
   # The managers source customize.sh, then copy display metadata and remove
   # install-only files. Their shell exit is the first synchronous commit point.
   trap 'usblink_finish_flash "$?"' 0
-  ui_print "本次刷入会切换并启动新版 USBLink，共享和调试会短暂断开。"
+  ui_print "将切换到安装包中的 USBLink 版本，共享和调试会短暂断开。"
 }
 if [ ! -f /data/adb/modules/usblink-mobile/lib/usblink-daemon.jar ]; then
   ui_print "首次安装 USBLink，请重启手机后打开 WebUI。后续覆盖更新可免重启生效。"

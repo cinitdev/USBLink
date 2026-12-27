@@ -18,6 +18,80 @@
 static constexpr char live[] = "/data/adb/modules/usblink-mobile";
 static constexpr char finalizer[] = "/data/adb/modules/usblink-mobile/bin/hot-update.sh";
 static constexpr char supervisor[] = "/data/adb/modules/usblink-mobile/bin/supervise.sh";
+static constexpr char daemonLock[] = "/data/adb/usblink/daemon.lock";
+
+// FileChannel.tryLock uses a POSIX record lock, not the flock used by the
+// supervisor scripts. A missing PID file does not prove that it was released.
+static int daemonOwner() {
+    int fd = open(daemonLock, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        if (errno != ENOENT) return 1;
+        puts("0");
+        return 0;
+    }
+    struct stat meta{};
+    struct flock query{};
+    query.l_type = F_WRLCK;
+    query.l_whence = SEEK_SET;
+    bool valid = !fstat(fd, &meta) && S_ISREG(meta.st_mode) && meta.st_uid == 0 &&
+                 !fcntl(fd, F_GETLK, &query);
+    close(fd);
+    if (!valid || (query.l_type != F_UNLCK && query.l_pid <= 1)) return 1;
+    printf("%d\n", query.l_type == F_UNLCK ? 0 : query.l_pid);
+    return 0;
+}
+
+// A shell pipeline per process can take tens of seconds on a busy phone.
+// Inspect the same module identities in one pass, never signal a process here.
+static bool workerOrUnknown(int proc, const char* entry) {
+    int dir = openat(proc, entry, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir < 0) return errno != ENOENT;
+    int fd = openat(dir, "cmdline", O_RDONLY | O_CLOEXEC);
+    char args[8192];
+    ssize_t n = fd < 0 ? -1 : read(fd, args, sizeof(args));
+    int error = errno;
+    if (fd >= 0) close(fd);
+    char exe[4096];
+    ssize_t len = n > 0 ? readlinkat(dir, "exe", exe, sizeof(exe)-1) : 0;
+    int linkError = errno;
+    close(dir);
+    if (n < 0) return error != ENOENT && error != ESRCH;
+    if (n == 0) return false;
+    if (len < 0) return linkError != ENOENT && linkError != ESRCH;
+    exe[len] = 0;
+    for (const char* suffix : {"/bin/usblink-net", "/bin/usblink-vnt", "/bin/easytier-core"}) {
+        char path[sizeof(live)+32];
+        snprintf(path, sizeof(path), "%s%s", live, suffix);
+        if (!strncmp(exe, path, strlen(path))) {
+            const char* tail = exe + strlen(path);
+            if (!*tail || !strcmp(tail, " (deleted)")) return true;
+        }
+    }
+    for (ssize_t i = 0; i < n;) {
+        const auto size = strnlen(args+i, n-i);
+        if (size == size_t(n-i)) break;
+        if (!strcmp(args+i, "usblink-mobile") || !strcmp(args+i, "--nice-name=usblink-mobile") ||
+            !strcmp(args+i, supervisor) || !strcmp(args+i, "/data/adb/modules/usblink-mobile/bin/mesh-run.sh"))
+            return true;
+        i += size + 1;
+    }
+    return false;
+}
+
+static int workersAbsent() {
+    DIR* proc = opendir("/proc");
+    if (!proc) return 1;
+    int result = 1;
+    for (;;) {
+        errno = 0;
+        dirent* entry = readdir(proc);
+        if (!entry) { result = errno ? 1 : 0; break; }
+        if (entry->d_name[0] >= '0' && entry->d_name[0] <= '9' &&
+            workerOrUnknown(dirfd(proc), entry->d_name)) break;
+    }
+    closedir(proc);
+    return result;
+}
 
 static bool enterInitMountNamespace() {
     struct stat current{}, init{};
@@ -190,6 +264,8 @@ static int watchKsu(const char* build, const char* generation, const char* paren
 // Paths are fixed; this helper cannot rename arbitrary files supplied by a caller.
 int main(int argc, char** argv) {
     if (geteuid() != 0) return 2;
+    if (argc == 2 && !strcmp(argv[1], "daemon-owner")) return daemonOwner();
+    if (argc == 2 && !strcmp(argv[1], "workers-absent")) return workersAbsent();
     if (argc == 2 && !strcmp(argv[1], "start-service")) return startService();
     if (argc == 5 && !strcmp(argv[1], "watch-ksud")) return watchKsu(argv[2], argv[3], argv[4]);
     if (argc != 2 ||

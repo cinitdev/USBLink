@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>USBLink · 共享状态同步回归</title>
+<pre id="result">正在检查…</pre><div id="root"></div>
+<script type="module">
+import { createClient } from '../src/api.mjs';
+const result = document.getElementById('result');
+const toggle = () => document.querySelector('.share-button');
+async function until(condition, message) {
+  for (let i = 0; i < 100; i++) {
+    if (condition()) return;
+    await new Promise(resolve => setTimeout(resolve, 35));
+  }
+  throw new Error(message);
+}
+try {
+  const demo = createClient({ preview: true, usbPreview: true });
+  let state = await demo.request('create-mesh');
+  let pending = false;
+  const changes = [];
+  // No device or native shell. Exercise the production bridge's error handling.
+  window.ksu = { async exec(command, options, callback) {
+    const action = command.split(' ')[1];
+    if (action === 'status' && pending) {
+      window[callback](1, JSON.stringify({ ok: false, code: 'STATUS_PENDING', error: '等待后台' }), '');
+      return;
+    }
+    if (action === 'set-sharing') {
+      const payload = JSON.parse(atob(command.split("'")[1]));
+      changes.push(payload.enabled);
+      state = await demo.request(action, payload);
+      pending = payload.enabled;
+    }
+    const data = action === 'environment' ? { usbDebugging: true, shellUid: 0 }
+      : action === 'get-adbd-root' ? state.adbRoot : state;
+    window[callback](0, JSON.stringify({ ok: true, data }), '');
+  } };
+  await import('../src/main.jsx');
+  await until(() => toggle()?.disabled === false, '开启按钮不可用');
+  toggle().click();
+  await until(() => document.querySelector('.message.notice'), '未收到开启反馈');
+  document.querySelector('[aria-label="立即刷新状态"]').click();
+  await until(() => document.querySelector('.runtime-pill')?.textContent === '状态未确认', '旧状态未失效');
+  if (document.querySelector('.message.notice,.message.error')) throw new Error('瞬时同步丢失时仍显示成功或失败提示');
+  if (toggle().disabled || toggle().textContent !== '关闭共享') throw new Error('无法主动关闭');
+  toggle().click();
+  await until(() => toggle()?.textContent === '开启共享', '未更新为关闭状态');
+  if (changes.join() !== 'true,false') throw new Error('共享指令重复或方向错误');
+  result.textContent = 'PASS · 状态失效后可关闭，无矛盾提示，开关各提交一次。';
+} catch (error) {
+  result.textContent = 'FAIL · ' + error.message;
+}
+</script>
+</html>

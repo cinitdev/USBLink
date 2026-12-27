@@ -3,6 +3,30 @@ import assert from 'node:assert/strict';
 import { makeCommand, hasBridge, callNative, createClient } from '../src/api.mjs';
 import { readHistoryPage } from '../src/history-model.mjs';
 
+test('selecting EasyTier preserves pairing, stays offline and never starts a second network', async () => {
+  const client = createClient({ preview: true, usbPreview: true });
+  assert.equal((await client.request('status')).mesh.engine, 'vnt');
+  await client.request('create-mesh');
+  const code = (await client.request('pairing-code')).code;
+  let s = await client.request('set-network-engine', {engine:'easytier'});
+  assert.equal(s.mesh.engine, 'easytier');
+  assert.equal(s.mesh.running, false);
+  assert.equal(s.sharing.enabled, false);
+  await assert.rejects(client.request('set-network-engine', {engine:'unsupported'}), /不支持/);
+  s = await client.request('set-sharing-mode', {mode:'lan'});
+  assert.equal(s.mesh.engine, 'easytier');
+  assert.equal((await client.request('pairing-code')).code,code);
+  assert.equal((await client.request('set-network-engine', {engine:'vnt'})).mesh.engine, 'vnt');
+});
+
+test('pending snapshot is distinct from a confirmed status or an operation failure', async () => {
+  const scope = { ksu: { exec(command, options, callback) {
+    queueMicrotask(() => scope[callback](1, JSON.stringify({ ok: false, code: 'STATUS_PENDING', error: '同步中' }), ''));
+  } } };
+  await assert.rejects(callNative('status', {}, scope), { code: 'STATUS_PENDING', message: '同步中' });
+  await assert.rejects(callNative('set-sharing', { enabled: false }, scope), error => error.message === '同步中' && !error.code);
+});
+
 test('untrusted Unicode input reaches shell only as base64', () => {
   const payload = { code: "手机'; $(touch /data/fail) `id`\n\"网络" };
   const command = makeCommand('join-mesh', payload);
@@ -235,14 +259,17 @@ test('saved preview network stays offline until sharing, retaining pairing acros
   assert.equal(status.sharing.active, true);
   assert.equal(status.mesh.running, true);
   assert.equal(status.mesh.paused, false);
+  await assert.rejects(client.request('set-network-engine', { engine: 'easytier' }), /关闭共享/);
   status = await client.request('set-sharing', { enabled: false });
   assert.equal(status.mesh.localIp, '');
   assert.equal(status.mesh.running, false);
   assert.equal((await client.request('pairing-code')).code, code);
-  status = await client.request('set-relay', { relay: 'tcp://example.org:11010' });
+  await assert.rejects(client.request('set-relay', { relay: 'tcp://example.org:11010' }), /不支持/);
+  status = await client.request('set-sharing-mode', { mode: 'lan' });
   assert.equal(status.mesh.running, false);
   status = await client.request('set-sharing', { enabled: true });
   assert.equal(status.mesh.running, true);
+  assert.equal(status.mesh.backend, 'LAN');
   assert.equal((await client.request('pairing-code')).code, code);
 });
 

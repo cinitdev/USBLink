@@ -52,7 +52,10 @@ final class UsbTransport implements SharingTransport {
         device=new AdbUsbDevice(serial,model,UUID.randomUUID().toString());
         InetAddress address=InetAddress.getByName(bindIp);
         byte[] subnet=address.getAddress();
-        server=new UsbIpServer(address,bindPort,peer->{byte[] p=peer.getAddress();return p.length==4 && p[0]==subnet[0] && p[1]==subnet[1] && p[2]==subnet[2];},device,()->{
+        server=new UsbIpServer(address,bindPort,peer->{
+            if(address.isLoopbackAddress())return peer.isLoopbackAddress();
+            byte[] p=peer.getAddress();return p.length==4 && p[0]==subnet[0] && p[1]==subnet[1] && p[2]==subnet[2];
+        },device,()->{
             Socket socket=new Socket();
             try{socket.connect(new InetSocketAddress("127.0.0.1",target),3000);return socket;}
             catch(IOException e){socket.close();throw e;}

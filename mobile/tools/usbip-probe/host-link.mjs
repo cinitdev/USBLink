@@ -19,7 +19,7 @@ try {
 finally { bytes?.fill(0); }
 if (!/^usblink-[a-f0-9]{12}$/.test(profile.network_name) || !/^[a-f0-9]{64}$/.test(profile.network_secret) ||
     profile.relay !== 'tcp://183.230.36.171:11010') throw new Error('Unexpected phone mesh profile');
-const child = spawn(path.join(root, 'desktop/src-tauri/vendor/easytier/easytier-core.exe'), [
+const child = spawn(path.join(root, 'desktop/vendor/easytier/easytier-core.exe'), [
   '--no-tun', '--ipv4', '10.126.126.2', '--no-listener', '--hostname', 'USBLink-USB-Probe',
   '--instance-name', 'usblink-usb-probe', '--rpc-portal', '127.0.0.1:15896',
   '--encryption-algorithm', 'aes-256-gcm',

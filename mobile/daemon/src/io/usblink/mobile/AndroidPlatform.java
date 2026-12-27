@@ -42,7 +42,7 @@ final class AndroidPlatform implements Platform {
         String configured="";
         try{configured=command("/system/bin/settings","get","global","device_name").trim();}catch(IOException ignored){}
         names=new DeviceNames(properties,configured,Build.MODEL);
-        TcpFirewall firewall=new TcpFirewall(AndroidPlatform::command);
+        TcpFirewall firewall=new TcpFirewall(AndroidPlatform::command,android.os.SystemClock::elapsedRealtime);
         startup=new SharingStartup(new SharingStartup.SystemState(){
             public boolean bootCompleted()throws IOException{return command("/system/bin/getprop","sys.boot_completed").trim().equals("1");}
             public String firewallSnapshot()throws IOException{return firewall.snapshot();}
@@ -57,7 +57,10 @@ final class AndroidPlatform implements Platform {
             public boolean ownedListener(int port)throws IOException{return systemOwnsListener(port);}
             public void protect()throws IOException{try{firewall.install();}catch(IOException e){throw new IOException("无法建立 IPv4 / IPv6 调试端口防护，已取消共享");}}
             public void verifyProtection()throws IOException{try{firewall.verify();}catch(IOException e){throw new IOException("调试端口防护已丢失，共享已暂停，请关闭共享重试");}}
-            public void maintainProtection()throws IOException{try{firewall.maintain();}catch(IOException e){throw new IOException("调试端口防护无法确认，共享已暂停，请关闭共享后检查系统网络组件");}}
+            public void maintainProtection()throws IOException {
+                try{firewall.maintain();}
+                catch(IOException e){throw new IOException(e.getMessage()+"，共享已暂停，请关闭共享后检查系统网络组件",e);}
+            }
             public void unprotect()throws IOException{firewall.remove();}
             public void requireAuthorization()throws IOException {
                 if(!property("ro.adb.secure").equals("1"))throw new IOException("系统未启用 ADB 身份认证，无法安全共享；模块不会关闭认证");
@@ -126,14 +129,26 @@ final class AndroidPlatform implements Platform {
     }
     static String command(String... args) throws IOException {
         java.lang.Process child=new ProcessBuilder(args).redirectErrorStream(true).start();
+        boolean listing=args.length==5 && args[3].equals("-S");
+        int limit=listing?65536:8192;
         ByteArrayOutputStream out=new ByteArrayOutputStream();
+        boolean[] complete={false};
         Thread reader=new Thread(() -> {
-            try { byte[] b=new byte[1024];int n;while((n=child.getInputStream().read(b))!=-1) { if(out.size()+n<=8192)out.write(b,0,n); } }catch(IOException ignored){}
+            try(java.io.InputStream stream=child.getInputStream()) {
+                byte[] b=new byte[1024];int n;boolean truncated=false;
+                while((n=stream.read(b))!=-1) {
+                    if(out.size()+n>limit)truncated=true;
+                    if(!truncated)out.write(b,0,n);
+                }
+                complete[0]=!truncated;
+            }catch(IOException ignored){ /* An incomplete listing cannot confirm rule order. */ }
         },"usblink-command-output"); reader.setDaemon(true);reader.start();
         try {
             if(!child.waitFor(5,TimeUnit.SECONDS)) {child.destroyForcibly();throw new IOException("系统命令超时，操作结果需重新核验");}
             reader.join(500);
             if(child.exitValue()!=0)throw new IOException("系统拒绝了操作，请检查模块 Root 权限");
+            if(listing && (reader.isAlive() || !complete[0] || out.size()==0))
+                throw new IOException("系统未返回完整的防护规则");
             return new String(out.toByteArray(),StandardCharsets.UTF_8);
         }catch(InterruptedException e) {Thread.currentThread().interrupt();child.destroyForcibly();throw new IOException("操作已取消");}
     }

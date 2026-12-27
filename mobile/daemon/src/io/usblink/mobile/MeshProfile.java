@@ -17,6 +17,7 @@ final class MeshProfile {
         this.name=name;this.secret=secret;this.relay=validateRelay(relay);
     }
     static String validateRelay(String relay) throws IOException {
+        if("tailscale".equals(relay))return relay;
         if(relay==null || relay.length()>260 || !relay.matches("(?:tcp|udp|ws|wss|wg|quic)://[A-Za-z0-9.-]+:[0-9]{1,5}/?"))
             throw new IOException("中继地址格式无效");
         String clean=relay.endsWith("/")?relay.substring(0,relay.length()-1):relay;

@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequestFlow, pollDelay } from '../src/request-flow.mjs';
+import { createRequestFlow, pollDelay, sharingActionDisabled } from '../src/request-flow.mjs';
+
+test('a stale observation allows only an explicit stop of previously enabled sharing', () => {
+  assert.equal(sharingActionDisabled(state(true), true, '', false), false);
+  assert.equal(sharingActionDisabled(state(false), true, '', false), true);
+  assert.equal(sharingActionDisabled(null, true, '', false), true);
+  assert.equal(sharingActionDisabled(state(true), true, 'set-sharing', false), true);
+  assert.equal(sharingActionDisabled(state(true), true, '', true), true);
+});
 
 const state = enabled => ({ sharing: { enabled, state: enabled ? 'sharing' : 'off' }, debug: {}, mesh: {} });
 function deferred() { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
@@ -100,5 +108,7 @@ test('stable pages poll less often, transitions stay responsive and failures bac
   assert.equal(pollDelay({ sharing: { enabled: false, state: 'off' }, mesh: { configured: true, running: false, paused: true } }), 5000, 'Saved disconnected network is idle, not still connecting');
   assert.equal(pollDelay({ sharing: { enabled: true, state: 'waiting_system' }, mesh: { paused: true } }), 2000);
   assert.equal(pollDelay(state(false), 1), 2000);
+  assert.equal(pollDelay(state(true), 1, true), 600);
+  assert.equal(pollDelay(state(true), 2, true), 4000);
   assert.equal(pollDelay(state(false), 20), 15000);
 });

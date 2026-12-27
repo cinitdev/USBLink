@@ -1,5 +1,7 @@
 package io.usblink.mobile;
 
+// Previous protocol fixture for the 0.3 upgrade and compatibility tests only.
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -116,7 +118,7 @@ public final class MeshManager implements MeshNetwork {
         if(process!=null && process.isAlive() || route!=null)throw new IOException("旧网络尚未停止，共享方式已保存，请重试切换");
         modeBlocked=false;enabled=resume;retryAt=0;delaySeconds=2;problem=resume?"正在按新的共享方式准备网络":null;
     }
-    @Override public synchronized String create() throws IOException {replace(MeshProfile.create());return profile.encode();}
+    @Override public synchronized String create() throws IOException {MeshProfile fresh=MeshProfile.create();replace(new MeshProfile(fresh.name,fresh.secret,MeshProfile.DEFAULT_RELAY));return profile.encode();}
     @Override public synchronized void join(String code) throws IOException {replace(MeshProfile.decode(code));}
     @Override public synchronized String pairingCode() throws IOException {
         if(profile==null)throw new IOException("请先创建或加入连接");return profile.encode();

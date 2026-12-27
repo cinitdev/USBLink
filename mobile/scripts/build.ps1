@@ -34,6 +34,7 @@ if (-not $SkipTests) {
   Invoke-Checked 'node' @((Join-Path $MobileRoot 'tests/root-managers.mjs'))
   Invoke-Checked 'node' @((Join-Path $MobileRoot 'tests/state-organize.mjs'))
   Invoke-Checked 'node' @((Join-Path $MobileRoot 'tests/script-lifecycle.mjs'))
+  Invoke-Checked 'node' @((Join-Path $MobileRoot 'tests/wrapper-lifecycle.mjs'))
   Invoke-Checked 'node' @((Join-Path $MobileRoot 'tests/action-lifecycle.mjs'))
   Invoke-Checked 'node' @((Join-Path $MobileRoot 'tests/hot-update.mjs'))
   $HostSources = @($Sources | Where-Object { [IO.Path]::GetFileName($_) -notin @('Main.java', 'AndroidPlatform.java', 'AndroidAdbdRootAccess.java', 'AndroidHistoryDatabase.java') })
@@ -45,6 +46,7 @@ if (-not $SkipTests) {
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.TestMain')
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.ModuleBuildTestMain')
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.MeshTestMain')
+  Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.EmbeddedNetworkTestMain')
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.MeshObservationTestMain')
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.LanDiscoveryTestMain')
   Invoke-Checked 'java' @('-cp', $TestClasspath, 'io.usblink.mobile.SharingModeTestMain')
@@ -98,19 +100,23 @@ Copy-Item (Join-Path $MobileRoot 'native/module-update/swap.cpp') (Join-Path $St
 New-Item -ItemType Directory (Join-Path $Staging 'sources/adb-root') -Force | Out-Null
 Copy-Item (Join-Path $MobileRoot 'native/adb-root/*') (Join-Path $Staging 'sources/adb-root')
 Copy-Item (Join-Path $PSScriptRoot 'build-adb-root.ps1') (Join-Path $Staging 'sources/adb-root/build-adb-root.ps1')
-$Manifest = Get-Content (Join-Path $MobileRoot 'vendor/easytier/manifest.json') -Raw | ConvertFrom-Json
-foreach ($Asset in $Manifest.files) {
-  $File = Join-Path $MobileRoot ('vendor/easytier/bin/' + $Asset.name)
-  if (-not (Test-Path $File)) { throw 'EasyTier assets are missing. Run mobile/scripts/fetch-easytier.ps1 first.' }
-  if ((Get-FileHash $File -Algorithm SHA256).Hash -ne $Asset.sha256) { throw "EasyTier asset hash mismatch: $($Asset.name)" }
-  Copy-Item $File (Join-Path $Staging ('bin/' + $Asset.name))
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $RepoRoot 'network/build.ps1') -Target android -AndroidSdk $AndroidSdk
+if ($LASTEXITCODE) {throw 'Embedded network build failed'}
+Copy-Item (Join-Path $RepoRoot 'network/build/android/usblink-net') (Join-Path $Staging 'bin/usblink-net')
+Copy-Item (Join-Path $RepoRoot 'network/build/android/usblink-vnt') (Join-Path $Staging 'bin/usblink-vnt')
+$EasyTier = Join-Path $MobileRoot 'vendor/easytier'
+$Manifest = Get-Content (Join-Path $EasyTier 'manifest.json') -Raw | ConvertFrom-Json
+foreach ($asset in $Manifest.files) {
+    $tool = Join-Path $EasyTier "bin/$($asset.name)"
+    if (!(Test-Path -LiteralPath $tool)) { & (Join-Path $PSScriptRoot 'fetch-easytier.ps1') }
+    if ((Get-FileHash -LiteralPath $tool).Hash -ne $asset.sha256) { throw "EasyTier checksum mismatch: $($asset.name)" }
+    Copy-Item -LiteralPath $tool -Destination (Join-Path $Staging "bin/$($asset.name)")
 }
 New-Item -ItemType Directory (Join-Path $Staging 'licenses') -Force | Out-Null
+Copy-Item (Join-Path $EasyTier 'manifest.json') (Join-Path $Staging 'licenses/easytier-manifest.json')
 Copy-Item (Join-Path $MobileRoot 'native/adb-root/COPYING') (Join-Path $Staging 'licenses/adbd-root-GPL-3.0.txt')
 Copy-Item (Join-Path $MobileRoot 'native/adb-root/NOTICE.md') (Join-Path $Staging 'licenses/adbd-root-NOTICE.md')
-Copy-Item (Join-Path $MobileRoot 'vendor/easytier/LICENSE*') (Join-Path $Staging 'licenses')
-Copy-Item (Join-Path $MobileRoot 'vendor/easytier/NOTICE.md') (Join-Path $Staging 'licenses/EasyTier-NOTICE.md')
-Copy-Item (Join-Path $MobileRoot 'vendor/easytier/manifest.json') (Join-Path $Staging 'licenses/EasyTier-manifest.json')
+Copy-Item (Join-Path $RepoRoot 'network/build/android/NETWORK-LICENSES.txt') (Join-Path $Staging 'licenses')
 $PackageReadme = if ($UsbAdb) { 'README.md' } else { 'transport/tcp/README.md' }
 Copy-Item (Join-Path $MobileRoot $PackageReadme) (Join-Path $Staging 'README.md')
 Invoke-Checked 'node' @((Join-Path $RepoRoot 'node_modules/vite/bin/vite.js'), 'build', '--config', (Join-Path $MobileRoot 'webui/vite.config.mjs'))

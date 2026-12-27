@@ -120,7 +120,7 @@ public final class Controller implements Closeable {
             if(storeProblem!=null){fail(storeProblem);return;}
             mesh.setEnabled(true);
             if(startAttempted)connectPort=platform.maintainTcpPort();
-            // Observe boot/firewall stability while EasyTier prepares its address.
+            // Observe boot/firewall stability while the embedded bridge starts.
             // This never changes adbd or opens a listener before network readiness.
             String preparation=startAttempted?null:platform.sharingStartupProblem();
             String ip=mesh.localIp();
@@ -223,6 +223,9 @@ public final class Controller implements Closeable {
                 try{changeSharing(false);}catch(IOException e){failure=e;}
                 try{mesh.leave();}catch(IOException e){if(failure==null)failure=e;}
                 if(failure!=null)throw failure;return status();
+            case "set-network-engine":
+                if(enabled)throw new IOException("请先关闭共享，切换组网核心后再手动开启");
+                mesh.setEngine(Json.string(input,"engine"));return status();
             case "pairing-code":return Json.map("code",mesh.pairingCode());
             case "open-debug-settings":platform.openDebugSettings();return status();
             case "set-relay":proxy.stopAll();mesh.setRelay(Json.string(input,"relay"));reconcile();return status();

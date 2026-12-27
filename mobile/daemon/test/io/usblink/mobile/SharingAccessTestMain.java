@@ -20,7 +20,7 @@ public final class SharingAccessTestMain {
     public static void main(String[] args)throws Exception {
         if(args.length==1) {
             Map<String,Object> fixture=Json.object(Json.parse(Files.readString(Paths.get(args[0]))));byte[] nonce=new byte[16];Arrays.fill(nonce,(byte)9);
-            check(ComputerIdentity.verify(nonce,new byte[]{1,2,12,(byte)168},Base64.getDecoder().decode(Json.string(fixture,"payload")),Base64.getDecoder().decode(Json.string(fixture,"signature")),"10.0.0.2","10.0.0.3")!=null,"Windows Rust signature verifies on Java");
+            check(ComputerIdentity.verify(nonce,new byte[]{1,2,12,(byte)168},Base64.getDecoder().decode(Json.string(fixture,"payload")),Base64.getDecoder().decode(Json.string(fixture,"signature")),"10.0.0.2","10.0.0.3")!=null,"Windows C++ signature verifies on Java");
         }
         Clock clock=new Clock();SharingSchedule schedule=new SharingSchedule(clock,Json.map(),false);schedule.limit(1);schedule.toggle(true);
         check(schedule.remaining()==60000,"limit starts on enable");clock.advance(20000);

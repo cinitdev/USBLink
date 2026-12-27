@@ -17,27 +17,31 @@ await fs.mkdir(path.join(temp,'state'));
 await fs.mkdir(path.join(temp,'proc'));
 let common=await fs.readFile(path.join(root,'module/bin/common.sh'),'utf8');
 common=common.replace('STATE=/data/adb/usblink','STATE='+quote(dir+'/state'))
-  .replaceAll('/proc/',dir+'/proc/').replaceAll('/system/bin/iptables',dir+'/iptables').replaceAll('/system/bin/ip ',dir+'/ip ')
+  .replaceAll('/proc/',dir+'/proc/').replaceAll('/system/bin/iptables','fake_iptables').replaceAll('/system/bin/ip ','fake_ip ')
   .replace('/system/bin/app_process / --nice-name=usblink-restore',quote(dir+'/app-process')+' / --nice-name=usblink-restore');
 await fs.writeFile(path.join(temp,'common.sh'),common);
-await fs.writeFile(path.join(temp,'ip'),`#!/bin/sh
+// Keep test doubles inside the fixture shell. Spawning a second Git Bash for
+// every ip/iptables query can consume the entire test budget on Windows.
+const netCommands=`fake_ip() {
+local IFS=' '
 printf '%s\\n' "$*" >> ${quote(dir+'/ip.log')}
 case "$*" in
-  '-4 rule del '*) [ -f ${quote(dir+'/allow-delete')} ] || exit 1
+  '-4 rule del '*) [ -f ${quote(dir+'/allow-delete')} ] || return 1
     rm -f ${quote(dir+'/rule-present')};;
-  '-4 rule show') [ ! -f ${quote(dir+'/deny-network')} ] || exit 1
-    [ ! -f ${quote(dir+'/empty-network')} ] || exit 0
+  '-4 rule show') [ ! -f ${quote(dir+'/deny-network')} ] || return 1
+    [ ! -f ${quote(dir+'/empty-network')} ] || return 0
     echo '0: from all lookup local'
     [ ! -f ${quote(dir+'/foreign')} ] || echo '17891: from all to 10.126.126.0/24 fwmark 1 lookup main'
     [ ! -f ${quote(dir+'/rule-present')} ] || echo '17891: from all to 10.126.126.0/24 lookup main';;
-  *) exit 1;;
+  *) return 1;;
 esac
-`,{mode:0o755});
-await fs.writeFile(path.join(temp,'iptables'),`#!/bin/sh
+}
+fake_iptables() {
+local IFS=' '
 printf '%s\\n' "$*" >> ${quote(dir+'/iptables.log')}
-[ ! -f ${quote(dir+'/deny-network')} ] || exit 4
-exit 0
-`,{mode:0o755});
+[ ! -f ${quote(dir+'/deny-network')} ] || return 4
+return 0
+}`;
 await fs.writeFile(path.join(temp,'app-process'),`#!/bin/sh
 printf '%s\\n' "$CLASSPATH" "$@" > ${quote(dir+'/restore.log')}
 [ ! -f ${quote(dir+'/restore-failure')} ] || exit 1
@@ -45,13 +49,14 @@ printf '%s\\n' "$CLASSPATH" "$@" > ${quote(dir+'/restore.log')}
 const harness=String.raw`#!/bin/bash
 set -u
 . SOURCE_FILE
+NET_COMMANDS
 MODDIR=/data/adb/modules/usblink-mobile
 FIXTURE=FIXTURE_DIR
 checks=0
 check() { "$@" || { echo "FAIL ($checks): $*" >&2; exit 1; }; checks=$((checks+1)); }
 no() { ! "$@"; }
 sleep() { :; }
-readlink() { cat "$1.target"; }
+readlink() { local path; IFS= read -r path < "$1.target" && printf '%s\n' "$path"; }
 make_stat() {
   printf '%s (name with ) spaces) %s' "$1" "$3" > "$FIXTURE/proc/$1/stat"
   local n=0
@@ -59,11 +64,12 @@ make_stat() {
   printf ' %s\n' "$2" >> "$FIXTURE/proc/$1/stat"
 }
 make_proc() {
+  local pid=$1
   mkdir -p "$FIXTURE/proc/$1"
   make_stat "$1" "$2" S
   printf '%s\n' "$3" > "$FIXTURE/proc/$1/exe.target"
   shift 3
-  printf '%s\0' "$@" > "$FIXTURE/proc/42/cmdline"
+  printf '%s\0' "$@" > "$FIXTURE/proc/$pid/cmdline"
 }
 KILL_MODE=exit
 kill() {
@@ -73,6 +79,8 @@ kill() {
   return 0
 }
 
+case "$1" in
+launch)
 make_proc 42 123 /system/bin/app_process64 /system/bin/app_process / --nice-name=usblink-mobile io.usblink.mobile.Main serve "$MODDIR" "$STATE"
 check write_record "$STATE/daemon.pid" 42
 check test "$(cat "$STATE/daemon.pid")" = '42 123'
@@ -83,6 +91,39 @@ check stop_record "$STATE/daemon.pid" daemon
 check test ! -f "$STATE/daemon.pid"
 check test "$(cat "$FIXTURE/kills")" = '-TERM 42'
 
+mkdir -p "$STATE/supervisor.lock"
+make_proc 43 222 /system/bin/sh /system/bin/sh "$MODDIR/bin/supervise.sh" "$MODDIR"
+check write_record "$STATE/supervisor.lock/pid" 43
+make_proc 42 123 /system/bin/app_process64 usblink-mobile
+check write_record "$STATE/daemon.pid" 42
+build=0123456789abcdef0123456789abcdef
+printf 'CLASSPATH=x\0USBLINK_BUILD_ID=%s\0' "$build" > "$FIXTURE/proc/42/environ"
+check no daemon_started "$build" # Not the supervisor's child yet.
+sed -i 's/) S 0 /) S 43 /' "$FIXTURE/proc/42/stat"
+check daemon_started "$build"
+check no daemon_started 00000000000000000000000000000000
+: > "$STATE/stopping"
+check no daemon_started "$build"
+rm -f "$STATE/stopping" "$STATE/supervisor.lock/pid" "$STATE/daemon.pid"
+make_stat 43 222 Z
+: > "$FIXTURE/proc/43/cmdline"
+: > "$FIXTURE/kills"
+lock_fixture() {
+  [ "$1" = daemon-owner ] || return 1
+  local stat
+  read -r stat < "$FIXTURE/proc/42/stat" || return 1
+  case "$stat" in *') Z '*) echo 0;; *) echo 42;; esac
+}
+# A missing PID file must not race restore-adb while the Java lock is held.
+check wait_daemon_exit lock_fixture "$STATE/daemon.pid"
+check test "$(cat "$FIXTURE/kills")" = '-TERM 42'
+make_proc 42 123 /system/bin/app_process64 usblink-restore
+: > "$FIXTURE/kills"
+check no wait_daemon_exit lock_fixture "$STATE/daemon.pid"
+check test ! -s "$FIXTURE/kills"
+check no wait_daemon_exit false "$STATE/daemon.pid"
+;;
+stop)
 make_proc 42 999 /system/bin/app_process64 usblink-mobile
 printf '42 123\n' > "$STATE/daemon.pid"
 : > "$FIXTURE/kills"
@@ -117,7 +158,8 @@ check test ! -f "$FIXTURE/iptables.log"
 check stop_record "$STATE/mesh.pid" mesh
 check clear_rpc_rule
 check grep -Fq -- '-D OUTPUT -d 127.0.0.1/32 -p tcp --dport 15891 -m owner ! --uid-owner 0 -m comment --comment usblink-mobile-rpc -j REJECT' "$FIXTURE/iptables.log"
-
+;;
+routes)
 mkdir -p "$STATE/runtime"
 printf '%015d' 0 | tr '0' '\000' > "$STATE/runtime/mesh.route"
 printf '%0463d' 0 | tr '0' '\000' > "$STATE/runtime/mesh.toml"
@@ -165,7 +207,8 @@ check no clear_route
 check test -f "$STATE/mesh.route"
 : > "$FIXTURE/deny-network"
 check no clear_rpc_rule
-
+;;
+recovery)
 flock_calls=0
 flock_fail=2
 exec 8>"$FIXTURE/test-control.flock"
@@ -260,13 +303,20 @@ check test "$(find "$STATE" -path '*/recovery-*/daemon.pid' | wc -l)" -eq 1
 
 exec 8>&-
 exec 9>&-
-echo "PASS: $checks module lifecycle checks"
-`.replace('SOURCE_FILE',quote(dir+'/common.sh')).replace('FIXTURE_DIR',quote(dir));
+;;
+*) exit 2;;
+esac
+echo "PASS: $checks module $1 checks"
+`.replace('SOURCE_FILE',quote(dir+'/common.sh')).replace('FIXTURE_DIR',quote(dir)).replace('NET_COMMANDS',()=>netCommands);
 await fs.writeFile(path.join(temp,'test.sh'),harness);
 for(const name of ['common.sh','supervise.sh','stop.sh']) {
   const syntax=spawnSync(bash,['--noprofile','--norc','-n',posix(path.join(root,'module/bin',name))],{encoding:'utf8'});
   assert.equal(syntax.status,0,syntax.stderr || `Shell syntax: ${name}`);
 }
-const run=spawnSync(bash,['--noprofile','--norc',posix(path.join(temp,'test.sh'))],{encoding:'utf8',timeout:15000});
-assert.equal(run.status,0,run.stdout+'\n'+run.stderr);
-process.stdout.write(run.stdout);
+// Bound each independent path, including all its subprocesses, on slow MSYS hosts.
+for (const suite of ['launch','stop','routes','recovery']) {
+  const run=spawnSync(bash,['--noprofile','--norc',posix(path.join(temp,'test.sh')),suite],{encoding:'utf8',timeout:15000});
+  assert.ifError(run.error);
+  assert.equal(run.status,0,suite+'\n'+run.stdout+'\n'+run.stderr);
+  process.stdout.write(run.stdout);
+}

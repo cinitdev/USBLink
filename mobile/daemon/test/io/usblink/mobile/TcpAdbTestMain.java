@@ -6,7 +6,7 @@ import java.util.*;
 public final class TcpAdbTestMain {
     private static int checks;
     public static void main(String[] args)throws Exception {
-        lifecycle();stoppedService();failureRecovery();conflicts();firewall();firewallMaintenance();
+        lifecycle();stoppedService();failureRecovery();conflicts();firewall();firewallMaintenance();intermittentChecks();spacedRepairs();
         System.out.println("PASS: "+checks+" system adbd TCP safety checks");
     }
     static void check(boolean value,String message){checks++;if(!value)throw new AssertionError(message);}
@@ -141,6 +141,40 @@ public final class TcpAdbTestMain {
         check(runner.inserts==inserted,"No unbounded rule accumulation");runner.insertAccept=false;
         tcp.restore();check(runner.rules.isEmpty(),"All exact owned duplicates removed on stop");
     }
+    static void intermittentChecks()throws Exception {
+        FirewallRunner runner=new FirewallRunner();
+        TcpFirewall firewall=new TcpFirewall(runner);
+        firewall.install();
+        int initial=runner.inserts;
+        runner.busyReads=1;
+        firewall.maintain();
+        check(runner.inserts==initial,"A transient query failure must not rewrite rules or interrupt sharing");
+        runner.busyReads=2;
+        reject(firewall::maintain,"Continued query failures must pause sharing");
+        check(runner.inserts==initial,"No repair on missing evidence");
+        runner.calls.clear();
+        firewall.maintain();
+        check(runner.calls.size()==4 && runner.calls.stream().allMatch(s->s.contains(" -S ")),"One complete listing per family and chain on a healthy tick");
+        runner.rules.removeIf(rule->rule.startsWith("/system/bin/ip6tables OUTPUT"));
+        runner.busyReads=1;
+        reject(firewall::maintain,"A recovered query must still detect a missing IPv6 rule");
+        check(runner.inserts==initial,"Missing protection is never silently re-created");
+    }
+    static void spacedRepairs()throws Exception {
+        FirewallRunner runner=new FirewallRunner();runner.formatted=true;
+        FakeSystem system=new FakeSystem();system.path=dir();
+        TcpFirewall firewall=new TcpFirewall(runner,system::elapsed);
+        firewall.install();system.firewall=firewall;
+        TcpAdb tcp=new TcpAdb(system.path,system);tcp.start();
+        for(int i=0;i<7;i++){
+            system.now+=120_000;
+            runner.insertAccept=true;
+            check(tcp.maintainPort()==15558 && system.restarts==1,"Isolated reordering does not stop sharing or restart adbd");
+            check(runner.rules.size()==8,"Reordering never accumulates duplicate rules");
+        }
+        new TcpFirewall(runner).remove();
+        check(runner.rules.isEmpty(),"Fresh recovery can remove the alternate rules after interruption");
+    }
     static final class FakeSystem implements TcpAdb.SystemAccess {
         Path path;String tcp="",persistent="",address="",service="running",boot="11111111-1111-1111-1111-111111111111",fail="";
         boolean auth=true,guard,listening,delay,keepListening,changePersistentOnProtect,foreign;int restarts,stops;long now;List<String> events=new ArrayList<>();TcpFirewall firewall;
@@ -158,11 +192,12 @@ public final class TcpAdbTestMain {
         public String bootId(){return boot;}public long elapsed(){return now;}public void pause(){now+=100;}
     }
     static final class FirewallRunner implements TcpFirewall.Runner {
-        List<String> calls=new ArrayList<>(),rules=new ArrayList<>();int inserts;boolean insertAccept,failIpv6,formatted,spoofTags,dropIpv6OnList;
+        List<String> calls=new ArrayList<>(),rules=new ArrayList<>();int inserts,busyReads;boolean insertAccept,failIpv6,formatted,spoofTags,dropIpv6OnList;
         public String run(String... args)throws IOException {
             calls.add(String.join(" ",args));String binary=args[0],op=args[3],chain=args[4];
             if(failIpv6&&binary.endsWith("ip6tables"))throw new IOException("IPv6 unavailable");
             if(op.equals("-S")) {
+                if(busyReads>0){busyReads--;throw new IOException("xtables lock");}
                 if(dropIpv6OnList){dropIpv6OnList=false;rules.removeIf(rule->rule.startsWith("/system/bin/ip6tables "));}
                 List<String> selected=new ArrayList<>();
                 for(String rule:rules)if(rule.startsWith(binary+" "+chain+" "))selected.add("-A "+rule.substring(binary.length()+1));

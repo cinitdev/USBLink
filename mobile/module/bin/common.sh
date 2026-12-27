@@ -107,7 +107,7 @@ runtime_workers_absent() {
       [ ! -d "$proc" ] && continue
       return 1
     }
-    case "$executable" in "$MODDIR/bin/easytier-core"|"$MODDIR/bin/easytier-core (deleted)") return 1;; esac
+    case "$executable" in "$MODDIR/bin/usblink-net"|"$MODDIR/bin/usblink-net (deleted)"|"$MODDIR/bin/easytier-core"|"$MODDIR/bin/easytier-core (deleted)") return 1;; esac
     printf '%s\n' "$args" | grep -Fxq -e usblink-mobile -e --nice-name=usblink-mobile \
       -e "$MODDIR/bin/mesh-run.sh" -e "$MODDIR/bin/supervise.sh" && return 1
   done
@@ -125,7 +125,7 @@ module_workers_absent() {
     printf '%s\n' "$args" | grep -Fxq -e usblink-mobile -e --nice-name=usblink-mobile \
       -e "$MODDIR/bin/mesh-run.sh" -e "$MODDIR/bin/supervise.sh" && return 1
     executable=$(readlink "$proc/exe" 2>/dev/null) || continue
-    case "$executable" in "$MODDIR/bin/easytier-core"|"$MODDIR/bin/easytier-core (deleted)") return 1;; esac
+    case "$executable" in "$MODDIR/bin/usblink-net"|"$MODDIR/bin/usblink-net (deleted)"|"$MODDIR/bin/easytier-core"|"$MODDIR/bin/easytier-core (deleted)") return 1;; esac
   done
   return 0
 }
@@ -252,19 +252,20 @@ recover_runtime_records() {
 
 # 0: same living process; 1: absent, exited, or PID reused; 2: cannot verify.
 record_current() {
-  local extra stamp state
+  local extra fields
   [ -f "$1" ] || return 1
-  read -r RECORD_PID RECORD_STAMP extra < "$1" || return 2
+  read -r RECORD_PID RECORD_STAMP extra < "$1" || { [ -f "$1" ] || return 1; return 2; }
   case "$RECORD_PID:$RECORD_STAMP" in *[!0-9:]*|:*|*:) return 2;; esac
   [ -z "$extra" ] && [ "$RECORD_PID" -gt 1 ] || return 2
   [ -d "/proc/$RECORD_PID" ] || return 1
-  stamp=$(start_time "$RECORD_PID") || return 2
-  [ -n "$stamp" ] || return 2
-  [ "$stamp" = "$RECORD_STAMP" ] || return 1
-  IFS= read -r state < "/proc/$RECORD_PID/stat" || return 2
-  case "$state" in *') '*) state=${state##*) }; state=${state%% *};; *) return 2;; esac
-  [ "$state" = Z ] && return 1
-  [ -n "$state" ] || return 2
+  # Sample state and start ticks together. The process may exit at any point.
+  IFS= read -r fields < "/proc/$RECORD_PID/stat" || { [ -d "/proc/$RECORD_PID" ] || return 1; return 2; }
+  case "$fields" in *') '*) fields=${fields##*) };; *) return 2;; esac
+  set -- $fields
+  [ "$#" -ge 20 ] || return 2
+  case "${20}" in ''|*[!0-9]*) return 2;; esac
+  [ "${20}" = "$RECORD_STAMP" ] && [ "$1" != Z ] || return 1
+  RECORD_PARENT=$2
   return 0
 }
 
@@ -278,6 +279,7 @@ owned_record() {
   case "$2" in
     mesh)
       case "$executable" in
+        "$MODDIR/bin/usblink-net"|"$MODDIR/bin/usblink-net (deleted)") has_arg "$MODDIR/bin/usblink-net" || return 1;;
         "$MODDIR/bin/easytier-core"|"$MODDIR/bin/easytier-core (deleted)") has_arg "$(state_file mesh.toml)" || return 1;;
         /system/bin/sh|/system/bin/mksh) has_arg "$MODDIR/bin/mesh-run.sh" && has_arg "$MODDIR" || return 1;;
         *) return 1;;
@@ -286,6 +288,9 @@ owned_record() {
       case "$executable" in /system/bin/app_process|/system/bin/app_process32|/system/bin/app_process64) ;; *) return 1;; esac
       # Accept both app_process startup argv and its later rewritten process title.
       has_arg usblink-mobile || { has_arg --nice-name=usblink-mobile && has_arg io.usblink.mobile.Main && has_arg serve && has_arg "$MODDIR" && has_arg "$STATE"; } || return 1;;
+    restore)
+      case "$executable" in /system/bin/app_process|/system/bin/app_process32|/system/bin/app_process64) ;; *) return 1;; esac
+      has_arg usblink-restore || { has_arg --nice-name=usblink-restore && has_arg io.usblink.mobile.Main && has_arg restore-adb && has_arg "$STATE"; } || return 1;;
     supervisor)
       case "$executable" in /system/bin/sh|/system/bin/mksh) ;; *) return 1;; esac
       has_arg "$MODDIR/bin/supervise.sh" && has_arg "$MODDIR" || return 1;;
@@ -294,16 +299,40 @@ owned_record() {
   kill -0 "$RECORD_PID" 2>/dev/null
 }
 
+# The supervisor passes the build it actually started to app_process. A
+# controller snapshot can be delayed by network startup and is not a launch
+# acknowledgement. Never accept a supervisor alone or a recycled daemon PID.
+daemon_started() {
+  local expected=$1 daemon supervisor pid stamp parent
+  [ "${#expected}" -eq 32 ] || return 1
+  case "$expected" in *[!0-9a-f]*) return 1;; esac
+  [ ! -e "$(state_live stopping)" ] && [ ! -e "$MODDIR/disable" ] && [ ! -e "$MODDIR/remove" ] || return 1
+  supervisor=$(state_live supervisor.lock/pid)
+  daemon=$(state_live daemon.pid)
+  owned_record "$supervisor" supervisor || return 1
+  parent=$RECORD_PID
+  owned_record "$daemon" daemon || return 1
+  pid=$RECORD_PID; stamp=$RECORD_STAMP
+  [ "$RECORD_PARENT" = "$parent" ] || return 1
+  tr '\000' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -Fxq "USBLINK_BUILD_ID=$expected" || return 1
+  record_current "$daemon" && [ "$RECORD_PID:$RECORD_STAMP" = "$pid:$stamp" ]
+}
+
 remove_same_record() {
   [ "$(cat "$1" 2>/dev/null)" = "$2" ] && rm -f "$1"
   return 0
 }
 
 stop_record() {
-  local record kind saved count result
+  local record kind saved count result force_at=30
   record=$1; kind=$2
+  # Never kill the supervisor while it is waiting for restore-adb. The
+  # installer takes ownership only after its lifetime lock is released.
+  [ "$kind" != supervisor ] && [ "$kind" != restore ] || return 1
+  # The controller shutdown hook can spend eight seconds restoring adbd.
+  [ "$kind" != daemon ] || force_at=100
   [ -f "$record" ] || return 0
-  saved=$(cat "$record") || return 1
+  saved=$(cat "$record") || { [ ! -f "$record" ] && return 0; return 1; }
   # A newly forked child can be between exec and its final process title.
   count=0
   while ! owned_record "$record" "$kind"; do
@@ -314,15 +343,21 @@ stop_record() {
     sleep 0.1
     count=$((count+1))
   done
+  [ "$RECORD_PID $RECORD_STAMP" = "$saved" ] || return 1
   kill -TERM "$RECORD_PID" 2>/dev/null
   count=0
-  while [ "$count" -lt 50 ]; do
+  while [ "$count" -lt $((force_at+20)) ]; do
     record_current "$record"; result=$?
     [ "$result" -eq 1 ] && { remove_same_record "$record" "$saved"; return 0; }
     [ "$result" -eq 2 ] && return 1
-    [ "$(cat "$record" 2>/dev/null)" = "$saved" ] || return 1
-    if [ "$count" -eq 30 ]; then
-      owned_record "$record" "$kind" || return 1
+    [ "$RECORD_PID $RECORD_STAMP" = "$saved" ] || return 1
+    if [ "$count" -eq "$force_at" ]; then
+      if ! owned_record "$record" "$kind"; then
+        record_current "$record"; result=$?
+        [ "$result" -eq 1 ] && { remove_same_record "$record" "$saved"; return 0; }
+        return 1
+      fi
+      [ "$RECORD_PID $RECORD_STAMP" = "$saved" ] || return 1
       kill -KILL "$RECORD_PID" 2>/dev/null
     fi
     sleep 0.1
@@ -330,6 +365,60 @@ stop_record() {
   done
   # Never erase the only cleanup record while the process is still present.
   echo "无法确认 USBLink $kind 进程已退出，请重试停止。" >&2
+  return 1
+}
+
+# The caller owns control.flock and has published stopping. Allow the old
+# supervisor to drain its own children, including releases predating this
+# installer. A missing PID file alone does not transfer cleanup ownership.
+take_supervisor_lock() {
+  local record count=0 result
+  record=$(state_live supervisor.lock/pid)
+  exec 9>"$STATE/supervisor.flock" || return 1
+  if owned_record "$record" supervisor; then
+    kill -TERM "$RECORD_PID" 2>/dev/null || :
+  fi
+  while ! "$BUSYBOX" flock -n 9 9>&9; do
+    if [ "$count" -ge 180 ]; then
+      echo '旧监督进程尚未交还运行锁，未强制终止恢复程序。' >&2
+      return 1
+    fi
+    if [ "$count" -eq 30 ]; then echo '旧后台正在退出，等待调试设置恢复完成…'; fi
+    sleep 0.1
+    count=$((count+1))
+  done
+  # A very old supervisor may predate the flock protocol. Do not run a
+  # competing cleanup unless its recorded process has also exited.
+  record_current "$record"; result=$?
+  [ "$result" -eq 1 ] || { echo '旧监督进程的退出状态无法确认。' >&2; return 1; }
+}
+
+# Called under control.flock with the supervisor stopped. The legacy service
+# can lose daemon.pid during shutdown while its Java FileLock is still held.
+# A lock holder is never enough by itself to authorize a signal.
+wait_daemon_exit() {
+  local helper=$1 record=$2 owner count=0 proof limit=20
+  while [ "$count" -lt "$limit" ]; do
+    owner=$("$helper" daemon-owner) || return 1
+    case "$owner" in 0) return 0;; ''|*[!0-9]*|1) return 1;; esac
+    if [ "$count" -eq 3 ]; then
+      proof="$record.exit-$$"
+      if write_record "$proof" "$owner" && [ "$("$helper" daemon-owner)" = "$owner" ]; then
+        if owned_record "$proof" restore; then
+          # A previous installer could leave this helper orphaned. It owns
+          # the same Java lock as the daemon but must never receive a signal.
+          limit=120
+          echo '正在等待已有的调试恢复程序释放控制锁…'
+        elif [ ! -e "$record" ] && owned_record "$proof" daemon; then
+          stop_record "$proof" daemon || { rm -f "$proof"; return 1; }
+        fi
+      fi
+      rm -f "$proof"
+    fi
+    count=$((count+1))
+    sleep 0.1
+  done
+  echo "控制锁仍被进程 $owner 占用，未继续恢复调试设置或切换模块。" >&2
   return 1
 }
 
@@ -401,6 +490,9 @@ clear_route() {
 clear_rpc_rule() {
   # The caller must first confirm EasyTier has stopped; never expose a live RPC port.
   [ ! -f "$(state_live mesh.pid)" ] || return 1
+  if /system/bin/iptables -w 3 -C OUTPUT -d 127.0.0.1/32 -p tcp --dport 15891:15892 -m owner ! --uid-owner 0 -m comment --comment usblink-easy-local -j REJECT >/dev/null 2>&1; then
+    /system/bin/iptables -w 3 -D OUTPUT -d 127.0.0.1/32 -p tcp --dport 15891:15892 -m owner ! --uid-owner 0 -m comment --comment usblink-easy-local -j REJECT || return 1
+  fi
   /system/bin/iptables -w 3 -C OUTPUT -d 127.0.0.1/32 -p tcp --dport 15891 -m owner ! --uid-owner 0 -m comment --comment usblink-mobile-rpc -j REJECT >/dev/null 2>&1 || {
     /system/bin/iptables -w 3 -S OUTPUT >/dev/null 2>&1 || return 1
     return 0

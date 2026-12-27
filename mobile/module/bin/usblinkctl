@@ -20,6 +20,11 @@ if [ "$1" = status ]; then
     echo '{"ok":false,"error":"后台启动失败，请在模块管理器点击操作查看具体原因；旧版本覆盖安装不会清除运行记录。"}'
     exit 1
   fi
+  if [ ! -f "$(state_live stopping)" ] && [ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ] &&
+      owned_record "$(state_live daemon.pid)" daemon; then
+    echo '{"ok":false,"code":"STATUS_PENDING","error":"后台进程仍在，尚未收到最新共享状态，正在重新同步。"}'
+    exit 1
+  fi
   echo '{"ok":false,"error":"后台状态尚未确认，服务可能正在启动、处理操作或已停止，请稍后刷新。"}'
   exit 1
 fi

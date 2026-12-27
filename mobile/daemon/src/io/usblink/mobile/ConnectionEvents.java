@@ -30,11 +30,17 @@ final class ConnectionEvents implements Closeable {
     }
     synchronized void record(String kind,String code,String peer) {
         if(closed || !kind.matches("connection|sharing|network|root|service") || !code.matches("[A-Z0-9_]{1,64}"))return;
-        String address=peer!=null && MeshManager.validIpv4(peer)?peer:"";
+        String address=peer!=null && (EmbeddedNetwork.alias(peer) || validLegacyPeer(peer))?peer:"";
         Map<String,Object> entry=Json.map("id",next++,"at",System.currentTimeMillis(),"kind",kind,"code",code,"peer",address);
         entries.add(entry);dirty.put(((Number)entry.get("id")).longValue(),entry);
         if(entries.size()>LIMIT)dirty.remove(entries.remove(0).get("id"));
         revision++;schedule();
+    }
+    private static boolean validLegacyPeer(String value) {
+        if(!value.matches("[0-9]{1,3}([.][0-9]{1,3}){3}"))return false;
+        String[] parts=value.split("[.]");
+        for(String part:parts)if(Integer.parseInt(part)>255)return false;
+        return !parts[0].equals("0") && !parts[0].equals("127") && Integer.parseInt(parts[0])<224;
     }
     private void schedule(){if(db!=null && !scheduled && !closed){scheduled=true;writer.schedule(this::persist,300,TimeUnit.MILLISECONDS);}}
     synchronized Map<String,Object> summary(){return Json.map("revision",revision,"epoch",epoch,"count",entries.size(),"problem",problem);}

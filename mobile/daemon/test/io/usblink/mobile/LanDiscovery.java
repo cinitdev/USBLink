@@ -1,5 +1,7 @@
 package io.usblink.mobile;
 
+// Previous protocol fixture for the 0.3 upgrade and compatibility tests only.
+
 import java.io.Closeable;
 import java.io.IOException;
 import java.net.DatagramPacket;
