@@ -7,7 +7,7 @@
 | 目标 | 工具 |
 | --- | --- |
 | 两端界面 | Node.js 20.19+ 或 22.12+，npm |
-| Windows 安装包 | Windows x64、Rust stable MSVC、Visual Studio C++ Build Tools、Windows SDK；运行时需要 WebView2 |
+| Windows 安装包 | Windows x64、Visual Studio 桌面 C++ 工作负载、CMake ≥ 3.24、Ninja、Windows SDK、NSIS 3、WebView2 运行时 |
 | Android 模块 | JDK 17+，Android SDK Platform 35、Build Tools 35.0.0、带 Windows LLVM 工具链的 Android NDK |
 | 模块脚本检查 | Windows 上的 Git Bash；默认路径为 `C:/Program Files/Git/bin/bash.exe`，可用 `USBLINK_TEST_BASH` 指定 |
 
@@ -15,10 +15,14 @@
 
 ```powershell
 npm ci
-powershell -NoProfile -ExecutionPolicy Bypass -File mobile/scripts/fetch-easytier.ps1
+go -C network test ./...
 ```
 
-Windows EasyTier 已作为未修改资源保存在仓库。Android 下载脚本核对固定清单和 SHA-256；首次模块主机测试还会下载校验过的 SQLite JDBC 依赖到 `mobile/build/test-libs/`。
+Windows 客户端和安装辅助程序使用 C++20。`scripts/native-deps.ps1` 下载并校验 WebView2 SDK、nlohmann/json 和 OpenSSL，首次编译静态库会使用缓存中的便携 Perl。`npm run desktop:test` 可单独构建和验证原生层。
+
+完整安装包和 Android 模块均包含独立的 VNT 组网组件。只有构建 VNT 才需要 Rust 2024 edition 工具链。Android 目标用 `rustup target add aarch64-linux-android` 安装。需要 Git 和 curl。VNT 2.0.13 的源码归档通过 SHA-256 校验，依赖由上游 Cargo.lock 固定。
+
+安装支持工具链自动选择的 Go。两端构建都会调用 `network/build.ps1`，选择 Go 1.27.5 和 `network/go.mod` 锁定的依赖。EasyTier 的 Windows 文件在 `desktop/vendor/easytier` 中。Android 构建按 `mobile/vendor/easytier/manifest.json` 校验原版二进制。Windows 将网络组件嵌入 EXE，并在启动网络时校验和修复 `%LOCALAPPDATA%/USBLink/network/` 中需要的文件，Android 通过 NDK 交叉编译并放在模块的 bin 目录。首次构建需要联网下载 Go 依赖和主机测试使用的 SQLite JDBC。
 
 ## Windows
 
@@ -26,25 +30,27 @@ Windows EasyTier 已作为未修改资源保存在仓库。Android 下载脚本�
 npm run dev
 npm test
 npm run build
-npm run tauri:dev
-npm run tauri:build
+npm run desktop:dev
+npm run desktop:build
 ```
 
 - `dev`：浏览器预览，默认端口 5173；不启动真实 USB 业务。
-- `tauri:dev`：原生开发窗口，使用真实后端，可能操作 USB／网络，按具体测试任务使用。
-- `tauri:build`：构建中文 NSIS 安装包，校验产品版本、生成时间、显式 Medium 完整性标签和 SHA-256，复制到 `release/`，不会启动安装程序。
-- 原始产物：`desktop/src-tauri/target/release/bundle/nsis/USBLink_<版本>_x64-setup.exe`。
+- `desktop:dev`：原生开发窗口，使用真实后端，可能操作 USB／网络，按具体测试任务使用。
+- `desktop:build`：构建中文 NSIS 安装包，校验产品版本、生成时间、显式 Medium 完整性标签和 SHA-256，复制到 `release/`，不会启动安装程序。
+- 原始产物：`desktop/native/build/release/bundle/nsis/USBLink_<版本>_x64-setup.exe`。
 - 交付产物：`release/USBLink-<版本>-x64-Setup.exe` 及 `.sha256`。
 
-直接运行 Tauri 后可用 `npm run installer:package` 完成交付；`npm run installer:check` 只读复查，是交付／发布前的必需检查。脚本拒绝自定义 Cargo 输出目录和构建目标，避免取错安装包。详见[安装器维护](../desktop/src-tauri/INSTALLER.md)。
+通过 `scripts/build-native.ps1` 单独生成 NSIS 包后，可用 `npm run installer:package` 完成交付。发布前必须运行 `npm run installer:check`，详见[安装器维护](../desktop/installer/INSTALLER.md)。旧命令 `tauri:dev`、`tauri:build` 作为 npm 别名保留，实际调用 C++20 构建入口。
 
-按改动需要运行 Rust 测试：
+以下命令执行原生模拟测试和隔离的 WebView2 加载检查，跳过真实 USB 清理和公网组网。
 
 ```powershell
-cargo test --manifest-path desktop/src-tauri/Cargo.toml --locked
+npm run desktop:test
 ```
 
-标记 ignored 的跨端协议和真实二进制测试需要各自前置环境，不能为凑检查数量启用。浏览器回归位于 `desktop/tests/ui-*.mjs`，依赖额外 Playwright 测试环境；默认 `npm test` 只跑纯逻辑单元测试。安装器流程测试会使用专用产品或要求无现有安装的账户，应先阅读脚本与维护文档。
+可选的本机检查命令 `desktop/native/build/out/USBLinkTests.exe --inspect-windows` 读取已安装组件版本、驱动状态、挂载数量和旧服务归属。此操作不启动 USB 会话清理。
+
+界面回归位于 `desktop/tests/ui-*.mjs`，依赖 Playwright 和 Edge。先运行 `npm run build`，再用 Node 运行各脚本。脚本从 `desktop/dist/` 加载页面，通过模拟的 WebView2 消息测试连接和断开操作。可通过 `PLAYWRIGHT_MODULE` 指定 Playwright 路径。默认 `npm test` 只跑前端单元测试。安装器流程测试需按[安装器维护](../desktop/installer/INSTALLER.md)使用独立测试产品或专用账户。
 
 ## Android USB ADB 模块
 
@@ -56,7 +62,7 @@ npm run mobile:build
 
 预览地址：`http://127.0.0.1:5174/?preview=1&usb=1&history=1&health=1`。预览使用内存示例，普通浏览器没有 Root 桥接时不模拟模块成功。
 
-`mobile:build` 调用 `mobile/scripts/build.ps1 -UsbAdb`，执行脚本、Java、WebUI 检查，编译 DEX 与原生 Root 适配，构建 WebUI，复制共用安装模板和经过哈希校验的 EasyTier，输出 ZIP 与 SHA-256。构建使用：
+`mobile:build` 调用 `mobile/scripts/build.ps1 -UsbAdb`，执行脚本、Java、WebUI 检查，编译 DEX 与原生 Root 适配，构建 WebUI、VNT 和 EasyTier 网络程序，输出 ZIP 与 SHA-256。构建使用以下目录。
 
 1. `mobile/daemon/src/` 的共用业务。
 2. `mobile/transport/usb/src/` 的正式传输与唯一 USB TransportFactory。
@@ -75,7 +81,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File mobile/scripts/build.ps1 -Us
 
 模块构建生成 `build.prop` 和 `payload.sha256`，分别标识实际构建和运行文件。管理器移除的 `customize.sh` 和 `README.md` 不进入运行文件清单。首次安装按管理器流程暂存，重启后加载。已有正式程序的在线更新在安装 shell 收尾后执行文件校验、`renameat2(RENAME_EXCHANGE)` 和新后台构建 ID 核验。配对、历史与共享偏好保存在模块目录之外。
 
-原生辅助程序的 `start-service` 只启动固定路径的监督脚本。它创建独立会话、关闭管理器继承的文件描述符、进入 init 的挂载命名空间并使用 `/` 作为工作目录。父进程核验 exec 结果，action 再确认实际状态响应。开机启动与管理器操作共用这一入口，热更新收尾同时验证监督进程身份和后台构建。
+原生辅助程序的 `start-service` 只启动固定路径的监督脚本。它创建独立会话、关闭管理器继承的文件描述符、进入 init 的挂载命名空间并使用 `/` 作为工作目录。安装流程与 Action 核实监督进程、控制进程、父子关系、启动时间及进程继承的 `USBLINK_BUILD_ID`。进程启动确认不依赖 WebUI 快照或网络状态。停止流程用 `F_GETLK` 核实 Java 控制锁，持锁 PID 必须通过进程归属检查才可处理。
 
 KernelSU 的部分版本会在 shell 退出后读取暂存的 `module.prop` 并创建正式目录的 `update`。固定路径的原生助手在 shell 返回前登记一次文件事件通知。收尾过程核对构建 ID 和本次安装记录，只移除匹配的暂存包与本模块标记。中断恢复通过再次刷入同包进入，管理器“操作”仅用于恢复后台。
 
@@ -94,12 +100,12 @@ KernelSU 的部分版本会在 shell 退出后读取暂存的 `module.prop` 并�
 | 路径 | 内容 |
 | --- | --- |
 | `release/` | 可交付安装包、模块 ZIP、校验文件 |
-| `desktop/dist/`、`desktop/src-tauri/target/`、`desktop/src-tauri/gen/` | Windows 编译缓存与生成文件 |
+| `desktop/dist/`、`desktop/native/build/` | Windows 编译缓存与生成文件 |
 | `mobile/build/`、`mobile/webui/dist/` | Android 编译、测试和界面产物 |
 | `artifacts/test-results/`、`artifacts/design/`、`artifacts/backups/` | 本地验证输出、截图和保留备份 |
 | `artifacts/development-notes/` | 本地排查、验证过程和发布草稿，不提交 |
 | `docs/` | 当前开发和架构指南 |
 
-生成／本地目录均不入库；用户数据和已有备份不作为清理对象。公开指南说明当前行为，版本变化写 `CHANGELOG.md`，单次排查和检查过程仅保留在本地 `artifacts/`。更新版本时分别维护 Windows 的根 package/lock、Cargo/lock、Tauri 配置，以及手机 `mobile/module/module.prop`。
+生成目录和本地目录均不入库。用户数据和已有备份不作为清理对象。公开指南说明当前行为，版本变化写 `CHANGELOG.md`。单次排查和检查过程仅保留在本地 `artifacts/`。更新版本时分别维护 Windows 的根 package.json 和 package-lock.json，以及手机 `mobile/module/module.prop`。
 
-当前两项 USB 回环检查仍待修正：`ProtocolTest.listenerRebind` 在 Windows 关闭套接字后可能收到 `Connection reset` 而非 EOF；`UsbModuleTest.diagnostics` 的字段集合预期缺少实际返回的 `peer`。使用 `-SkipTests` 打包不代表这两项已通过。
+排查 USB 回环问题时，`ProtocolTest.listenerRebind` 检查关闭待处理连接后能否立即重新绑定同一端口。`UsbModuleTest.diagnostics` 检查最近断开原因的字段范围。连接事件单独处理对端标识，不能把原始对端地址加入断开原因。

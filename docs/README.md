@@ -8,7 +8,7 @@
 - [Android 模块使用](../mobile/README.md)
 - [开发与构建](development.md)
 - [架构与目录职责](architecture.md)
-- [Windows 工程](../desktop/README.md)与[安装器维护](../desktop/src-tauri/INSTALLER.md)
+- [Windows 工程](../desktop/README.md)与[安装器维护](../desktop/installer/INSTALLER.md)
 - [WebUI 开发](../mobile/webui/README.md)
 - [更新日志](../CHANGELOG.md)与[第三方许可](../THIRD_PARTY_NOTICES.md)
 
