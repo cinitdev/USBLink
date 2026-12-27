@@ -1,0 +1,16 @@
+.engine-picker { display: grid; gap: 10px; min-width: 0; }
+.engine-picker p, .engine-item small { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.engine-item { display: flex; align-items: center; padding: 12px 15px; gap: 12px; border-radius: 15px; color: var(--text); background: var(--surface); border: 1px solid var(--line); text-align: left; cursor: pointer; }
+.engine-item > svg { flex: none; color: var(--accent-strong,var(--accent)); font-size: 21px; }
+.engine-item > span { display: grid; flex: 1; gap: 3px; font-size: 15px; }
+.engine-item[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.engine-item:disabled { cursor: default; }
+.engine-item:not(:disabled):hover { border-color: var(--accent); }
+.engine-choice { background: var(--accent-soft); padding: 14px; border-radius: 14px; }
+.engine-choice p { margin-bottom: 12px; color: var(--text); }
+.engine-choice button + button { margin-left: 10px; }
+.engine-picker .engine-warning { color: var(--danger); }
+.engine-btn { cursor: pointer; border: 1px solid var(--line); border-radius: 10px; min-height: 38px; padding: 8px 14px; background: var(--surface); color: var(--text); font-size: 14px; }
+.engine-btn.engine-primary { background: var(--accent-action,var(--accent)); color: white; border-color: transparent; }
+.engine-btn:disabled { cursor: default; opacity: .55; }
+.task-sheet .engine-btn { min-height: 44px; }
