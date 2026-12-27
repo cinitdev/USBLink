@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1') -ErrorAction Stop
 $Cache = Join-Path (Split-Path $PSScriptRoot -Parent) 'build/test-libs'
 New-Item -ItemType Directory -Force -Path $Cache | Out-Null
 # Test-only dependencies, never copied into the module. Pin versions and hashes.

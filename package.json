@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite --config desktop/vite.config.mjs --host 127.0.0.1",
+    "prebuild": "node scripts/prepare-ui.mjs",
     "build": "vite build --config desktop/vite.config.mjs",
+    "build:all": "npm run desktop:build && npm run mobile:build",
     "test": "node --test desktop/tests/unit/*.test.mjs",
     "preview": "vite preview --config desktop/vite.config.mjs --host 127.0.0.1",
     "desktop:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-native.ps1 -Launch",
@@ -19,7 +21,9 @@
     "mobile:dev": "vite --config mobile/webui/vite.config.mjs",
     "mobile:webui:build": "vite build --config mobile/webui/vite.config.mjs",
     "mobile:webui:test": "node --test mobile/webui/tests/*.test.mjs",
+    "premobile:build": "node scripts/prepare-ui.mjs",
     "mobile:build": "powershell -NoProfile -ExecutionPolicy Bypass -File mobile/scripts/build.ps1 -UsbAdb",
+    "premobile:build:tcp": "node scripts/prepare-ui.mjs",
     "mobile:build:tcp": "powershell -NoProfile -ExecutionPolicy Bypass -File mobile/scripts/build.ps1"
   },
   "dependencies": {

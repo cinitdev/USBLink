@@ -23,16 +23,12 @@ try {
     $env:GOTMPDIR=(New-Item -ItemType Directory -Force -Path "build/$Target/temp").FullName
     go build -mod=readonly -trimpath -ldflags='-s -w' -o (Join-Path $out.FullName $file) .
     if ($LASTEXITCODE) {throw "Network build failed for $Target"}
-    if ($Target -eq 'windows') {
-        foreach ($tool in @('easytier-core.exe','easytier-cli.exe')) {
-            Copy-Item -LiteralPath (Join-Path $PSScriptRoot "../desktop/vendor/easytier/$tool") -Destination $out.FullName -Force
-        }
-    }
+    & (Join-Path $PSScriptRoot 'easytier/fetch.ps1') -Target $Target
     $modules=go list -mod=readonly -deps -f '{{if .Module}}{{.Module.Path}}|{{.Module.Version}}|{{.Module.Dir}}{{end}}' .
     if ($LASTEXITCODE) {throw "Cannot identify network dependencies"}
     $licenses=[Text.StringBuilder]::new()
     foreach ($notice in @('NOTICE.md','LICENSE-EasyTier.txt','LICENSE-GPL-3.0.txt')) {
-        [void]$licenses.AppendLine([IO.File]::ReadAllText((Join-Path $PSScriptRoot "../mobile/vendor/easytier/$notice")))
+        [void]$licenses.AppendLine([IO.File]::ReadAllText((Join-Path $PSScriptRoot "easytier/$notice")))
     }
     [void]$licenses.AppendLine([IO.File]::ReadAllText((Join-Path $out.FullName 'VNT-LICENSES.txt')))
     foreach ($item in ($modules | Sort-Object -Unique)) {

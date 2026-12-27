@@ -1,5 +1,6 @@
 param([switch]$SkipTests, [Alias('ExperimentalUsb')][switch]$UsbAdb, [string]$AndroidSdk = $env:ANDROID_HOME)
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1') -ErrorAction Stop
 $MobileRoot = Split-Path $PSScriptRoot -Parent
 $RepoRoot = Split-Path $MobileRoot -Parent
 if (-not $AndroidSdk) { $AndroidSdk = Join-Path $env:LOCALAPPDATA 'Android/Sdk' }
@@ -19,9 +20,17 @@ foreach ($directory in @($Classes, $TestClasses, $Dex, $Staging)) {
   New-Item -ItemType Directory -Path $FullTarget -Force | Out-Null
 }
 function Invoke-Checked([string]$Program, [string[]]$Arguments) {
-  $Lines = & $Program @Arguments 2>&1
-  $Result = $LASTEXITCODE
-  $Lines | ForEach-Object { Write-Output $_ }
+  # Windows PowerShell 5 treats redirected stderr (including JVM warnings)
+  # as terminating errors under Stop. Capture both streams and check the exit.
+  $Executable = (Get-Command $Program -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+  $PreviousPreference = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = 'Continue'
+    $global:LASTEXITCODE = $null
+    $Lines = & $Executable @Arguments 2>&1
+    $Result = $LASTEXITCODE
+  } finally { $ErrorActionPreference = $PreviousPreference }
+  $Lines | ForEach-Object { Write-Output ([string]$_) }
   if ($Result -ne 0 -or ($Lines -join "`n") -match '(?m)(^|\s)(error:|Exception in thread|java\.nio\.file\.AccessDeniedException)') { throw "Build command failed: $Program" }
 }
 $Sources = @(Get-ChildItem (Join-Path $MobileRoot 'daemon/src') -Recurse -Filter '*.java' | ForEach-Object { $_.FullName })
@@ -80,7 +89,11 @@ Invoke-Checked 'jar' @('--create', '--file', $ClassJar, '-C', $Classes, '.')
 Invoke-Checked $D8 @('--release', '--min-api', '31', '--lib', $AndroidJar, '--output', $Dex, $ClassJar)
 $DexJar = Join-Path $BuildRoot 'usblink-daemon.jar'
 Invoke-Checked 'jar' @('--create', '--file', $DexJar, '-C', $Dex, '.')
-Copy-Item (Join-Path $MobileRoot 'module/*') $Staging -Recurse -Force
+# Recovery metadata is added after hashing the immutable runtime files.
+$ModuleRoot = Join-Path $MobileRoot 'module'
+foreach ($item in 'action.sh','bin','customize.sh','module.prop','service.sh','uninstall.sh') {
+  Copy-Item -LiteralPath (Join-Path $ModuleRoot $item) -Destination $Staging -Recurse -Force
+}
 if (-not $UsbAdb) {
   Copy-Item (Join-Path $MobileRoot 'transport/tcp/module.prop') (Join-Path $Staging 'module.prop')
 }
@@ -104,16 +117,15 @@ Copy-Item (Join-Path $PSScriptRoot 'build-adb-root.ps1') (Join-Path $Staging 'so
 if ($LASTEXITCODE) {throw 'Embedded network build failed'}
 Copy-Item (Join-Path $RepoRoot 'network/build/android/usblink-net') (Join-Path $Staging 'bin/usblink-net')
 Copy-Item (Join-Path $RepoRoot 'network/build/android/usblink-vnt') (Join-Path $Staging 'bin/usblink-vnt')
-$EasyTier = Join-Path $MobileRoot 'vendor/easytier'
-$Manifest = Get-Content (Join-Path $EasyTier 'manifest.json') -Raw | ConvertFrom-Json
+$EasyTierManifest = Join-Path $RepoRoot 'network/easytier/android.json'
+$Manifest = Get-Content -LiteralPath $EasyTierManifest -Raw | ConvertFrom-Json
 foreach ($asset in $Manifest.files) {
-    $tool = Join-Path $EasyTier "bin/$($asset.name)"
-    if (!(Test-Path -LiteralPath $tool)) { & (Join-Path $PSScriptRoot 'fetch-easytier.ps1') }
+    $tool = Join-Path $RepoRoot "network/build/android/$($asset.name)"
     if ((Get-FileHash -LiteralPath $tool).Hash -ne $asset.sha256) { throw "EasyTier checksum mismatch: $($asset.name)" }
     Copy-Item -LiteralPath $tool -Destination (Join-Path $Staging "bin/$($asset.name)")
 }
 New-Item -ItemType Directory (Join-Path $Staging 'licenses') -Force | Out-Null
-Copy-Item (Join-Path $EasyTier 'manifest.json') (Join-Path $Staging 'licenses/easytier-manifest.json')
+Copy-Item -LiteralPath $EasyTierManifest -Destination (Join-Path $Staging 'licenses/easytier-manifest.json')
 Copy-Item (Join-Path $MobileRoot 'native/adb-root/COPYING') (Join-Path $Staging 'licenses/adbd-root-GPL-3.0.txt')
 Copy-Item (Join-Path $MobileRoot 'native/adb-root/NOTICE.md') (Join-Path $Staging 'licenses/adbd-root-NOTICE.md')
 Copy-Item (Join-Path $RepoRoot 'network/build/android/NETWORK-LICENSES.txt') (Join-Path $Staging 'licenses')
@@ -144,6 +156,16 @@ $Payload = @(Get-ChildItem -LiteralPath $Staging -Recurse -File | Where-Object {
   (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $Relative
 })
 [IO.File]::WriteAllText((Join-Path $Staging 'payload.sha256'), (($Payload -join "`n") + "`n"), $Utf8NoBom)
+# Magisk excludes META-INF during installation. Keep the two Recovery files
+# at the ZIP root and never require a manager to install them into MODPATH.
+$MetaDir = 'META-INF/com/google/android'
+$RecoveryFiles = @("$MetaDir/update-binary", "$MetaDir/updater-script")
+New-Item -ItemType Directory -Path (Join-Path $Staging $MetaDir) -Force | Out-Null
+foreach ($relative in $RecoveryFiles) {
+  $sourceFile = Join-Path $ModuleRoot $relative
+  $contents = [IO.File]::ReadAllText($sourceFile).Replace("`r`n", "`n")
+  [IO.File]::WriteAllText((Join-Path $Staging $relative), $contents, $Utf8NoBom)
+}
 $ZipPath = Join-Path $ReleaseRoot ("USBLink-Mobile-$ModuleVersion-arm64.zip")
 $OutStream = [IO.File]::Open($ZipPath, [IO.FileMode]::Create)
 $Archive = New-Object IO.Compression.ZipArchive($OutStream, [IO.Compression.ZipArchiveMode]::Create, $false)
@@ -151,12 +173,16 @@ try {
   Get-ChildItem $Staging -Recurse -File | Sort-Object FullName | ForEach-Object {
     $Relative = $_.FullName.Substring($Staging.Length + 1).Replace('\', '/')
     $Entry = $Archive.CreateEntry($Relative, [IO.Compression.CompressionLevel]::Optimal)
+    if ($Relative -ceq "$MetaDir/update-binary") { $Entry.ExternalAttributes = (0x81ED -shl 16) } # regular file, 0755
+    if ($Relative -ceq "$MetaDir/updater-script") { $Entry.ExternalAttributes = (0x81A4 -shl 16) } # regular file, 0644
     $Entry.LastWriteTime = [DateTimeOffset]'2026-10-05T00:00:00Z'
     $InputFile = [IO.File]::OpenRead($_.FullName)
     $OutputFile = $Entry.Open()
     try { $InputFile.CopyTo($OutputFile) } finally { $InputFile.Dispose(); $OutputFile.Dispose() }
   }
 } finally { $Archive.Dispose(); $OutStream.Dispose() }
+# Always verify the actual ZIP, including repack-only builds.
+& (Join-Path $PSScriptRoot 'verify-module.ps1') -ZipPath $ZipPath
 Get-Item $ZipPath | Select-Object FullName, Length
 $Checksum = (Get-FileHash $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText($ZipPath + '.sha256', $Checksum + '  ' + [IO.Path]::GetFileName($ZipPath) + "`n", $Utf8NoBom)

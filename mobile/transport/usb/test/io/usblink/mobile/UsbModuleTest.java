@@ -10,9 +10,15 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /** Ordinary loopback sockets only; never imports a Windows virtual device. */
 public final class UsbModuleTest {
+    // Identity and owner probes go to the importing peer on port 3241.
+    // Keep them off the real desktop app's 127.0.0.1 listener during builds.
+    private static final String TEST_PEER="127.0.0.2";
     private static int checks;
     public static void main(String[] args)throws Exception {
-        preference();lifecycle();diagnostics();metadata();history();networkObservation();
+        try(PresenceServer peer=new PresenceServer(3241)) {
+            peer.configure(TEST_PEER,new byte[32],PresenceServer.USB_READY);
+            preference();lifecycle();diagnostics();metadata();history();networkObservation();
+        }
         System.out.println("PASS: "+checks+" experimental module lifecycle/authentication checks");
     }
     private static void check(boolean yes,String message){checks++;if(!yes)throw new AssertionError(message);}
@@ -146,7 +152,7 @@ public final class UsbModuleTest {
         }
     }
     private static Socket mount(int port)throws Exception {
-        Socket socket=new Socket("127.0.0.1",port);socket.setSoTimeout(3000);
+        Socket socket=new Socket("127.0.0.1",port,InetAddress.getByName(TEST_PEER),0);socket.setSoTimeout(3000);
         byte[] bus=new byte[32];System.arraycopy("99-1".getBytes(StandardCharsets.US_ASCII),0,bus,0,4);
         socket.getOutputStream().write(ByteBuffer.allocate(8).putShort((short)0x111).putShort((short)0x8003).putInt(0).array());
         socket.getOutputStream().write(bus);

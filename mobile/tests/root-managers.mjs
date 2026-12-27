@@ -17,6 +17,30 @@ await fs.mkdir(path.join(temp, 'module'));
 const installer = (await fs.readFile(path.join(root, 'module/customize.sh'), 'utf8')).replaceAll('\r\n', '\n');
 const installerPath = path.join(temp, 'customize.sh');
 await fs.writeFile(installerPath, installer);
+// Use the real Recovery entry point, with a fixture for Magisk's library.
+// Never mount a volume or source the machine's installed root manager.
+const recovery = path.join(root, 'module/META-INF/com/google/android');
+assert.equal(await fs.readFile(path.join(recovery, 'updater-script'), 'utf8'), '#MAGISK\n');
+const binary = await fs.readFile(path.join(recovery, 'update-binary'), 'utf8');
+const library = path.join(temp, 'util_functions.sh');
+const recoveryScript = binary.replaceAll('/data/adb/magisk/util_functions.sh', quote(posix(library)))
+  .replace('mount /data 2>/dev/null', ':');
+assert.doesNotMatch(recoveryScript, /\bmount\s|\/data\/adb\//);
+for (const version of [null, 20300, 20400, 30400]) {
+  if (version) await fs.writeFile(library, `MAGISK_VER_CODE=${version}
+install_module() {
+  [ "$OUTFD" = 7 ] && [ "$ZIPFILE" = 'module file.zip' ] || exit 42
+  printf 'RECOVERY_INSTALL\\n'
+}
+`);
+  const result = spawnSync(bash, ['--noprofile', '--norc', '-c', recoveryScript,
+    'update-binary', '3', '7', 'module file.zip'], { encoding: 'utf8', timeout: 10000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, version >= 20400 ? 0 : 1, result.stdout + result.stderr);
+  if (version >= 20400) assert.equal(result.stdout.trim(), 'RECOVERY_INSTALL');
+  else assert.match(result.stdout, /Please install Magisk/);
+}
+console.log('PASS: 4 Recovery bootstrap scenarios');
 const cases = [
   { name: 'magisk', env: { MAGISK_VER_CODE: '30400' }, manager: 'Magisk' },
   { name: 'magisk-minimum', env: { MAGISK_VER_CODE: '20400' }, manager: 'Magisk' },

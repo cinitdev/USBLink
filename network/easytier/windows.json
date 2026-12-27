@@ -1,0 +1,12 @@
+{
+  "version": "2.6.4",
+  "archive": "easytier-windows-x86_64-v2.6.4.zip",
+  "url": "https://github.com/EasyTier/EasyTier/releases/download/v2.6.4/easytier-windows-x86_64-v2.6.4.zip",
+  "archiveSize": 32657720,
+  "archiveSha256": "27af91e270e554709b048bd32327fefd2dfce5062ae1e8701af7550c6f525f84",
+  "prefix": "easytier-windows-x86_64/",
+  "files": [
+    {"name": "easytier-core.exe", "size": 24395776, "sha256": "da7eb2d24b5416f3d3407636949e964a0750e3f9dc53a828cb6799a57ead445d"},
+    {"name": "easytier-cli.exe", "size": 9973248, "sha256": "d8783e851e944b44a9b71b39fd02f227ec0a2a82b3165c55ead5dd32dcde53a1"}
+  ]
+}

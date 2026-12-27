@@ -23,6 +23,8 @@ WebView2 从可执行文件载入本地资源。`desktop/src/native.mjs` 按请�
 
 `shared/NetworkEngine.jsx` 选择 VNT 或 EasyTier。Windows 将选择保存在本机网络目录的 `engine` 文件里，Android 复用 `config/network-mode.json`。没有设置时默认 VNT。配对数据仍按原协议编码，配对码中的历史 relay 字段不决定使用哪个核心。
 
+`network/easytier/` 统一维护 Windows 和 Android 两份依赖清单、下载脚本及许可。`network/vnt/` 维护 VNT 适配程序和构建脚本。两端从各自的 `network/build/<平台>/` 取用产物。
+
 VNT 模式下，`network/vnt.go` 启动 `usblink-vnt`，通过匿名管道提供从配对信息独立派生的组网编号、传输密码及本次进程的随机凭据。VNT 只传输 USBLink 使用的 QUIC 数据流，不启用系统网卡、网段出口或任意端口映射。流交付到回环地址时校验进程凭据和请求编号，USBLink 继续执行双向 TLS 和原有的访问审批。服务器列出某个节点不能证明应用在线。
 
 公共服务使用自签名证书，`network/vnt/main.rs` 固定了接入时观察到的指纹。证书轮换须重新核验并发布更新，不自动关闭校验。VNT 节点间的加密密钥和真实配对码不提供给组网服务器。
@@ -52,13 +54,13 @@ Java 包名保留 `io.usblink.mobile`，按 source set 组织目录，避免为�
 | `mobile/daemon/` | 平台与控制服务、组网、认证、Root、历史、事件和观察逻辑 |
 | `mobile/transport/usb/` | USB ADB 模块适配、占用归属、USB/IP 协议、相关测试 |
 | `mobile/transport/tcp/` | 开发版传输工厂和独立元数据 |
-| `mobile/module/` | Magisk／APatch／KernelSU 共用安装、启动、监督、停止与卸载脚本 |
+| `mobile/module/` | 共用安装、启动、监督、停止与卸载脚本。子目录 `META-INF/` 提供 Magisk 的 Recovery 入口 |
 | `mobile/native/` | Root 动态库、包装器、桥接程序、原生测试和许可 |
 | `mobile/webui/` | 四页 React 界面和宿主桥接 |
 | `mobile/scripts/` | Java／DEX／原生／WebUI 的构建与打包组合 |
-| `mobile/tools/` | 独立开发工具，不由正式模块启动 |
+| `mobile/tests/` | 安装入口、管理器兼容、热更新事务和进程生命周期测试 |
 
-`mobile/module/module.prop` 是正式 USB 包的元数据；TCP 开发构建显式覆盖为 `mobile/transport/tcp/module.prop`。两种包保持同一个模块 ID，不并行安装。试验工具复用 USB 协议实现，不复制第三套源码。
+`mobile/module/module.prop` 是正式 USB 包的元数据。TCP 开发构建显式覆盖为 `mobile/transport/tcp/module.prop`。两种包保持同一个模块 ID，不并行安装。
 
 ## 源码、构建产物与运行数据
 

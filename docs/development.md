@@ -1,14 +1,16 @@
 # 开发、构建与检查
 
-所有示例命令从仓库根目录执行。仓库使用一个 npm 依赖树，Windows 与 Android 构建分别输出，开发缓存不提交。
+所有示例命令从仓库根目录执行。首次拉取源码后，在安装好工具链的 Windows 电脑上运行 `npm run desktop:build` 或 `npm run mobile:build` 即可。运行 `npm run build:all` 会依次构建两端并把成品放入 `release/`。前一个构建失败时会停止。
+
+两个构建共用根目录的 `package-lock.json`。没有 `node_modules/` 时，构建入口自动运行 `npm ci`。已有的开发依赖会保留，切换了锁文件或安装不完整时可手动执行 `npm ci`。初次构建需要能访问 npm、GitHub 及所选平台使用的依赖源，不需要提前准备项目的下载缓存。
 
 ## 环境
 
 | 目标 | 工具 |
 | --- | --- |
-| 两端界面 | Node.js 20.19+ 或 22.12+，npm |
+| 两端共用 | Node.js 20.19+ 或 22.12+、npm、Git、curl、Go 和支持 Rust 2024 edition 的工具链 |
 | Windows 安装包 | Windows x64、Visual Studio 桌面 C++ 工作负载、CMake ≥ 3.24、Ninja、Windows SDK、NSIS 3、WebView2 运行时 |
-| Android 模块 | JDK 17+，Android SDK Platform 35、Build Tools 35.0.0、带 Windows LLVM 工具链的 Android NDK |
+| Android 模块 | JDK 17+、Android SDK Platform 35、Build Tools 35.0.0、带 Windows LLVM 工具链的 Android NDK、Rust 的 `aarch64-linux-android` 目标 |
 | 模块脚本检查 | Windows 上的 Git Bash；默认路径为 `C:/Program Files/Git/bin/bash.exe`，可用 `USBLINK_TEST_BASH` 指定 |
 
 `javac` / `java` / `jar` 需在 PATH。模块构建读取 `ANDROID_HOME`，未设置时使用 `%LOCALAPPDATA%/Android/Sdk`，也支持 `-AndroidSdk` 参数。Java 编译目标为 11，DEX 最低 API 为 31；SDK 编译版本不等于最低运行版本。
@@ -18,11 +20,18 @@ npm ci
 go -C network test ./...
 ```
 
-Windows 客户端和安装辅助程序使用 C++20。`scripts/native-deps.ps1` 下载并校验 WebView2 SDK、nlohmann/json 和 OpenSSL，首次编译静态库会使用缓存中的便携 Perl。`npm run desktop:test` 可单独构建和验证原生层。
+Windows 客户端和安装辅助程序使用 C++20。`scripts/native-deps.ps1` 自动下载并校验 WebView2 SDK、nlohmann/json、OpenSSL 和首次编译静态库所需的便携 Perl。原生依赖下载中断后，重新执行同一构建命令即可使用 `desktop/native/build/deps/` 中的部分文件续传。构建脚本按固定摘要验证完整文件后才解包。`npm run desktop:test` 可单独构建和验证原生层。
 
 完整安装包和 Android 模块均包含独立的 VNT 组网组件。只有构建 VNT 才需要 Rust 2024 edition 工具链。Android 目标用 `rustup target add aarch64-linux-android` 安装。需要 Git 和 curl。VNT 2.0.13 的源码归档通过 SHA-256 校验，依赖由上游 Cargo.lock 固定。
 
-安装支持工具链自动选择的 Go。两端构建都会调用 `network/build.ps1`，选择 Go 1.27.5 和 `network/go.mod` 锁定的依赖。EasyTier 的 Windows 文件在 `desktop/vendor/easytier` 中。Android 构建按 `mobile/vendor/easytier/manifest.json` 校验原版二进制。Windows 将网络组件嵌入 EXE，并在启动网络时校验和修复 `%LOCALAPPDATA%/USBLink/network/` 中需要的文件，Android 通过 NDK 交叉编译并放在模块的 bin 目录。首次构建需要联网下载 Go 依赖和主机测试使用的 SQLite JDBC。
+安装支持工具链自动选择的 Go。两端构建都会调用 `network/build.ps1`，选择 Go 1.27.5 和 `network/go.mod` 锁定的依赖。首次构建需要联网下载网络依赖和主机测试使用的 SQLite JDBC。
+
+构建脚本根据 `network/easytier/windows.json` 或 `android.json` 下载 EasyTier 2.6.4 官方 ZIP，校验大小和 SHA-256，仅提取并校验核心程序和命令行工具。Windows 将网络组件嵌入 EXE，Android 将其放进模块的 `bin/` 目录。要离线提取 EasyTier，请将清单指定的原版 ZIP 放在 `network/build/downloads/`，再执行对应命令。
+
+```powershell
+./network/easytier/fetch.ps1 -Target windows -Offline
+./network/easytier/fetch.ps1 -Target android -Offline
+```
 
 ## Windows
 
@@ -79,7 +88,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File mobile/scripts/build.ps1 -Us
 
 `-SkipTests` 不等于验证通过。模块包检查应核对 `module.prop`、`lib/usblink-daemon.jar`、`webroot/`、原生适配与许可，确认不夹带测试页面；构建／ZIP／手机已激活版本分别确认。
 
-模块构建生成 `build.prop` 和 `payload.sha256`，分别标识实际构建和运行文件。管理器移除的 `customize.sh` 和 `README.md` 不进入运行文件清单。首次安装按管理器流程暂存，重启后加载。已有正式程序的在线更新在安装 shell 收尾后执行文件校验、`renameat2(RENAME_EXCHANGE)` 和新后台构建 ID 核验。配对、历史与共享偏好保存在模块目录之外。
+模块构建生成 `build.prop` 和 `payload.sha256`，分别标识实际构建和运行文件。ZIP 根目录下的 `META-INF/com/google/android/` 包含原版 Magisk `update-binary` 和仅含 `#MAGISK` 一行的 `updater-script`。这两个安装入口与 `customize.sh`、`README.md` 不进入运行文件清单。构建结束时自动核对 ZIP 路径、安装入口和清单摘要，可单独执行 `./mobile/scripts/verify-module.ps1 -ZipPath <模块包路径>`。更新官方安装脚本时须同时核对来源和验证脚本中的摘要。
+
+首次安装按管理器流程暂存，重启后加载。已有正式程序的在线更新在安装 shell 收尾后执行文件校验、`renameat2(RENAME_EXCHANGE)` 和新后台构建 ID 核验。配对、历史与共享偏好保存在模块目录之外。
 
 原生辅助程序的 `start-service` 只启动固定路径的监督脚本。它创建独立会话、关闭管理器继承的文件描述符、进入 init 的挂载命名空间并使用 `/` 作为工作目录。安装流程与 Action 核实监督进程、控制进程、父子关系、启动时间及进程继承的 `USBLINK_BUILD_ID`。进程启动确认不依赖 WebUI 快照或网络状态。停止流程用 `F_GETLK` 核实 Java 控制锁，持锁 PID 必须通过进程归属检查才可处理。
 
@@ -87,11 +98,7 @@ KernelSU 的部分版本会在 shell 退出后读取暂存的 `module.prop` 并�
 
 相关回归入口为 `node mobile/tests/hot-update.mjs`、`node mobile/tests/action-lifecycle.mjs` 和 `ModuleBuildTestMain`。热更新回归在 Linux 上增加真实 action／supervise／status 进程链及安装会话退出后的存活检查，以模拟后台替代 Android JVM。`mobile/native/tests/module-swap.sh` 测试原子交换。这两项 Linux 原生检查要求 Root，使用隔离临时目录。测试与本地构建不代表已在手机管理器中验收。
 
-### 开发与诊断工具
-
-- `npm run mobile:build:tcp`：旧 TCP 开发构建，选择 `mobile/transport/tcp/`，不分发为 USB ADB 正式包。
-- `mobile/tools/usbip-probe/`：早期独立 USB 试验工具，复用正式协议源码，不进入模块，不在常规构建中部署或运行。
-- `mobile/daemon/android-test/`、`mobile/scripts/build-adbd-root-check.ps1`：需明确目标和授权的真机检查。
+`npm run mobile:build:tcp` 使用 `mobile/transport/tcp/` 构建旧 TCP 开发版本，不分发为 USB ADB 正式包。
 
 构建命令均不刷机、不切换手机权限、不运行 ADB 安装或 USB 挂载。手机在线仅授权只读诊断，安装／Root 切换／试验挂载需按用户的具体授权执行。
 
@@ -101,6 +108,7 @@ KernelSU 的部分版本会在 shell 退出后读取暂存的 `module.prop` 并�
 | --- | --- |
 | `release/` | 可交付安装包、模块 ZIP、校验文件 |
 | `desktop/dist/`、`desktop/native/build/` | Windows 编译缓存与生成文件 |
+| `network/build/` | 第三方下载缓存和两端的网络程序 |
 | `mobile/build/`、`mobile/webui/dist/` | Android 编译、测试和界面产物 |
 | `artifacts/test-results/`、`artifacts/design/`、`artifacts/backups/` | 本地验证输出、截图和保留备份 |
 | `artifacts/development-notes/` | 本地排查、验证过程和发布草稿，不提交 |

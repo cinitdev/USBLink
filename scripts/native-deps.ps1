@@ -9,11 +9,26 @@ function Get-VerifiedNativeInput([string]$Relative, [string]$Url, [string]$Hash)
         throw "Unexpected cached file hash: $path"
     }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
-    & curl.exe -fsSL --retry 2 --max-time 600 --output "$path.part" $Url
-    if ($LASTEXITCODE -or (Get-FileHash -LiteralPath "$path.part" -Algorithm $algorithm).Hash -ne $Hash) {
-        throw "Unverified native dependency: $Relative"
+    # Keep interrupted downloads between builds (the portable Perl ZIP alone
+    # is about 288 MiB). Only promote a completed, verified dependency.
+    $partial = "$path.part"
+    for ($attempt = 1; $attempt -le 4; $attempt++) {
+        $resume = (Test-Path -LiteralPath $partial -PathType Leaf) -and (Get-Item -LiteralPath $partial).Length -gt 0
+        if ($resume -and (Get-FileHash -LiteralPath $partial -Algorithm $algorithm).Hash -eq $Hash) { break }
+        $options = @('-fsSL', '--connect-timeout', '30', '--max-time', '600')
+        if ($resume) { $options += @('--continue-at', '-') }
+        if ($attempt -lt 4) { $options += @('--speed-limit', '65536', '--speed-time', '30') }
+        Write-Output "Downloading $Relative (attempt $attempt, resume=$resume)"
+        & curl.exe @options --output $partial $Url
+        $code = $LASTEXITCODE
+        if (!$code -and (Get-FileHash -LiteralPath $partial -Algorithm $algorithm).Hash -eq $Hash) { break }
+        if (!$code -or ($resume -and $code -in 22,33,36)) {
+            # The server refused ranges or our partial file was invalid.
+            Remove-Item -LiteralPath $partial -Force
+        }
+        if ($attempt -eq 4) { throw "Download or checksum failed: $Relative (curl $code)" }
     }
-    Move-Item -LiteralPath "$path.part" -Destination $path
+    Move-Item -LiteralPath $partial -Destination $path
 }
 Push-Location $Directory
 try {

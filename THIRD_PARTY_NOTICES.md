@@ -22,15 +22,17 @@ USBLink 0.4.2 includes a separate network helper built from [VNT 2.0.13](https:/
 
 ## EasyTier 2.6.4 and network dependencies
 
-USBLink 0.3.x redistributed unmodified Windows binaries from EasyTier 2.6.4 as a separately executed networking component.
+USBLink runs the original EasyTier 2.6.4 core and CLI on demand as separate processes on Windows x64 and Android ARM64.
 
 - Project: https://github.com/EasyTier/EasyTier
 - Exact source revision: https://github.com/EasyTier/EasyTier/tree/8428a89d2dabc94c97d370ec607c6ca142473626
 - Release: https://github.com/EasyTier/EasyTier/releases/tag/v2.6.4
 - License: GNU Lesser General Public License v3.0
-- The Windows copy of the license is in `desktop/vendor/easytier/LICENSE-EasyTier.txt`.
-- Official release archive SHA-256: `27AF91E270E554709B048BD32327FEFD2DFCE5062AE1E8701AF7550C6F525F84`
+- License texts: [LGPL v3](network/easytier/LICENSE-EasyTier.txt) and [GPL v3](network/easytier/LICENSE-GPL-3.0.txt).
+- Official archives and per-file checksums: [Windows](network/easytier/windows.json) and [Android](network/easytier/android.json).
 
-The EasyTier files are not linked into USBLink and are not modified. USBLink 0.4.3 launches the original core and CLI on demand. Both packages include the license texts in `licenses/NETWORK-LICENSES.txt`.
+The [build helper](network/easytier/fetch.ps1) verifies the original archive and the two selected executables. The repository excludes downloaded binaries. Both packages include the [notice](network/easytier/NOTICE.md) and license texts in `licenses/NETWORK-LICENSES.txt`.
 
-The Android companion also redistributes the unmodified ARM64 `easytier-core` and `easytier-cli` from the official `Easytier-Magisk-v2.6.4.zip`. Its original module scripts are not used. Archive and individual binary hashes, LGPL/GPL license texts, and the corresponding source archive are documented in [the Android notice](mobile/vendor/easytier/NOTICE.md) and included in the module's `licenses` directory. Fetch verified development binaries with `mobile/scripts/fetch-easytier.ps1`; generated binaries are excluded from Git.
+## Magisk Recovery installer
+
+The module ZIP includes the unmodified [Magisk module installer](https://github.com/topjohnwu/Magisk/blob/cf47214ee4912ed1538fbea3d09ba9dd9b5746b0/scripts/module_installer.sh) by topjohnwu and Magisk contributors as `META-INF/com/google/android/update-binary`. The shell script is its own source. The [GPL v3 license](network/easytier/LICENSE-GPL-3.0.txt) is also included in the ZIP under `licenses/NETWORK-LICENSES.txt`. USBLink installation logic remains in `customize.sh`.

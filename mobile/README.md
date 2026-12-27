@@ -23,6 +23,8 @@
 
 ## 安装与使用
 
+建议通过 Root 管理器安装。自 0.4.8 起，ZIP 还包含 [Magisk 标准 Recovery 入口](https://topjohnwu.github.io/Magisk/guides.html#magisk-module-installer)。在自定义 Recovery 中安装需要已安装 Magisk 20.4+，且能挂载并读取 `/data/adb/magisk`。该路径由 Magisk 负责安装，重启后加载模块。APatch 和 KernelSU 用户请在各自的管理器中安装。未在实体 Recovery 上验证。
+
 1. 下载 `USBLink-Mobile-<版本>-arm64.zip`，在 Root 管理器内刷入。首次安装后重启手机。后续刷入会切换到包内版本并启动后台，联网和共享状态可在 WebUI 查看。
 2. 打开模块 WebUI。Magisk 用户需另行安装并授权 [KsuWebUI](https://github.com/KOWX712/KsuWebUIStandalone)；模块不会替你下载 APK。
 3. 手机开启系统“USB 调试”，在 USBLink 中创建网络，或使用电脑上的配对码加入同一个网络。
@@ -115,25 +117,23 @@ adbd Root 默认关闭，仅当前开机有效。支持时优先调用 KernelSU 
 
 | 目录 | 职责 |
 | --- | --- |
-| `daemon/src`、`daemon/test`、`daemon/android-test` | 后台业务、主机测试、需授权的真机检查 |
+| `daemon/src`、`daemon/test` | 后台业务与主机测试 |
 | `transport/usb` | 正式 USB/IP ADB 协议、模块适配和测试 |
 | `transport/tcp` | 旧 TCP 开发构建，仅供开发兼容验证 |
-| `module` | 共用安装与生命周期脚本，正式 USB 模块元数据 |
+| `module` | 共用安装与生命周期脚本、正式 USB 模块元数据、Recovery 安装入口 |
 | `webui` | React 界面、原生桥接、前端测试 |
 | `native` | adbd Root 原生源码与许可 |
 | `scripts`、`tests` | 构建与脚本生命周期检查 |
-| `tools/usbip-probe` | 早期独立真机试验工具，不随正式包运行 |
-| `../network` | 内置 VNT、EasyTier 与离线局域网转发程序 |
+| `../network` | 内置网络桥、VNT 构建脚本、两端的 EasyTier 下载清单和许可 |
 | `build` | 本地编译／测试缓存，不入库 |
 
-在仓库根目录安装依赖并构建：
+安装好编译工具后，在仓库根目录直接构建。首次构建会联网准备前端依赖与网络组件。
 
 ```powershell
-npm ci
 npm run mobile:build
 ```
 
-需要 Go（支持自动下载 1.27.5 工具链）、JDK、Android SDK Platform 35、Build Tools 35.0.0 和 ARM64 Android NDK；详细环境见仓库 `docs/development.md`。正式构建输出 `release/USBLink-Mobile-<版本>-arm64.zip` 与 `.sha256`，版本来自 `mobile/module/module.prop`。本说明也随包提供，不再维护另一份版本说明副本。
+需要 Node.js、npm、Git Bash、Go、支持 Rust 2024 edition 的工具链及其 `aarch64-linux-android` 目标、JDK、Android SDK Platform 35、Build Tools 35.0.0 和 ARM64 Android NDK。详细环境见仓库 `docs/development.md`。正式构建输出 `release/USBLink-Mobile-<版本>-arm64.zip` 与 `.sha256`，版本来自 `mobile/module/module.prop`。本说明也随包提供。
 
 `npm run mobile:build:tcp` 是明确分开的 TCP 开发入口，不作为 USB ADB 发布包；两种构建使用相同模块 ID，不能同时安装。旧脚本参数 `-UsbAdb` 及其别名 `-ExperimentalUsb` 保持兼容。
 

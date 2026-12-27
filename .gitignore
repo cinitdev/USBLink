@@ -6,6 +6,27 @@ dist/
 /artifacts/
 /network/build/
 /desktop/native/build/
+/mobile/build/
+*.class
+*.exe
+*.dll
+*.sys
+*.zip
+*.zip.sha256
+*.exe.sha256
+
+# Local settings, legacy dependency caches and one-off device probes
+AGENTS.md
+.npmrc
+/desktop/vendor/
+/mobile/vendor/
+/desktop/installer/icon.png
+/desktop/tests/trace-single-attach.ps1
+/mobile/tools/usbip-probe/
+/mobile/daemon/android-test/
+/mobile/scripts/build-adbd-root-check.ps1
+/mobile/transport/usb/test/linux-port-reuse.py
+
 # Local development reports are not published documentation.
 /docs/archive/
 /docs/desktop/

@@ -86,6 +86,11 @@ public final class ProtocolTest {
                     out.write(submit(1000,0,0,0,setup(0,9,1,0,0)));eq(reply(in,false).status,0);
                     byte[] upload=new byte[AdbUsbDevice.MAX_TRANSFER];Arrays.fill(upload,(byte)0x37);
                     out.write(submit(1001,0,2,upload.length,new byte[8]));out.write(upload);
+                    // ACK and unlink run on different workers. Verify that the
+                    // first OUT has actually started before asserting it is too
+                    // late to cancel. Leave the rest blocked by backpressure.
+                    DataInputStream uploaded=new DataInputStream(target.getInputStream());
+                    byte[] received=new byte[upload.length];uploaded.readFully(received,0,1);
                     out.write(submit(1003,0,2,16,new byte[8]));out.write(new byte[16]);
                     // Fake adbd temporarily applies upload backpressure while emitting an ACK.
                     // The USB parser must accept this IN URB before that OUT write finishes.
@@ -96,7 +101,7 @@ public final class ProtocolTest {
                     Reply cancelled=reply(in,false);eq(cancelled.command,4);eq(cancelled.seq,1004);eq(cancelled.status,-104);
                     ByteBuffer active=header(2,1005,0,0);active.putInt(1001);out.write(active.array());
                     Reply tooLate=reply(in,false);eq(tooLate.command,4);eq(tooLate.status,0);
-                    byte[] received=new byte[upload.length];new DataInputStream(target.getInputStream()).readFully(received);equal(received,upload);
+                    uploaded.readFully(received,1,received.length-1);equal(received,upload);
                     Reply completed=reply(in,false);eq(completed.seq,1001);eq(completed.length,upload.length);
                     byte[] finalBlock=new byte[]{1,2,3,4};
                     out.write(submit(1006,0,2,finalBlock.length,new byte[8]));out.write(finalBlock);

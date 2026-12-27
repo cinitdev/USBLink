@@ -1,5 +1,7 @@
 param([Parameter(Mandatory)][ValidateSet('windows','android')][string]$Target,[string]$AndroidSdk)
 $ErrorActionPreference='Stop'
+# npm may launch Windows PowerShell from a PowerShell 7 environment.
+Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1') -ErrorAction Stop
 $version='2.0.13'
 $expected='7c090d49261bd50a630c1a93865ce376880e6f4c85a1fb66b16d91267396319b'
 $out=(New-Item -Force -ItemType Directory (Join-Path $PSScriptRoot "../build/$Target")).FullName

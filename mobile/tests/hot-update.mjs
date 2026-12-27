@@ -19,7 +19,8 @@ let cases = ['flash-only', 'pending-0.3.48', 'ksu', 'legacy-active', 'first-inst
   'downgrade', 'stale-prepared', 'manual-copy', 'stale-corrupt-live', 'quiesced-other', 'stale-build',
   'ksu-overlay', 'extra-live-binary', 'extra-staged-id', 'invalid-live-id', 'runtime-id', 'stopped-then-failed', 'lock-still-held',
   'offline', 'image-manager', 'manager-failure', 'incomplete-stage', 'corrupt-payload', 'stop-failure', 'startup-failure', 'swap-failure',
-  'partial-copy-resume', 'interrupted-after-swap', 'update-busy', 'disabled', 'symlink-payload', 'label-failure'];
+  'partial-copy-resume', 'interrupted-after-swap', 'update-busy', 'disabled', 'symlink-payload', 'label-failure',
+  'retained-meta', 'unknown-meta'];
 if (process.platform === 'linux') cases.push('installer-exit');
 if (process.argv[2]) cases = cases.filter(name => name === process.argv[2]);
 assert.ok(cases.length > 0, 'Unknown update scenario or unsupported host');
@@ -194,7 +195,7 @@ while True:
     await write(local(base + '/customize.sh'), '#!/bin/sh\n');
     await write(local(base + '/README.md'), 'fixture readme');
   }
-  const version = '0.4.7', oldVersion = name === 'same-version' ? version : name === 'downgrade' ? '0.4.8' :
+  const version = '0.4.8', oldVersion = name === 'same-version' ? version : name === 'downgrade' ? '0.4.9' :
     name === 'ksu-overlay' ? '0.4.6' : '0.4.3';
   const live = file => local(active + '/' + file);
   const staged = file => local(pending + '/' + file);
@@ -231,6 +232,14 @@ while True:
   const extract = async () => {
     await packageAt(pending, nextId, version);
     await write(staged('customize.sh'), adapt(customize));
+    // Magisk excludes META-INF when unpacking. Also exercise hosts that keep it.
+    if (name === 'retained-meta' || name === 'unknown-meta') {
+      const meta = 'META-INF/com/google/android/';
+      for (const file of ['update-binary', 'updater-script']) {
+        await write(staged(meta + file), await fs.readFile(path.join(root, 'module', meta, file)));
+      }
+      if (name === 'unknown-meta') await write(staged(meta + 'other'), 'unexpected');
+    }
   };
   await extract();
   const overlay = ['ksu-overlay', 'extra-live-binary', 'invalid-live-id'].includes(name);
@@ -404,7 +413,12 @@ ${shell} ${quote(active + '/bin/hot-update.sh')} finish-ksud "$build" "$generati
   const detail = name + '\n' + result.stdout + result.stderr;
   const failures = ['manager-failure', 'incomplete-stage', 'corrupt-payload', 'stop-failure', 'startup-failure', 'swap-failure', 'update-busy', 'disabled', 'symlink-payload', 'label-failure', 'stale-corrupt-live', 'quiesced-other', 'stale-build'];
   await absent(data('waited-for-status'));
-  failures.push('extra-live-binary', 'extra-staged-id', 'invalid-live-id', 'stopped-then-failed', 'lock-still-held');
+  failures.push('extra-live-binary', 'extra-staged-id', 'invalid-live-id', 'stopped-then-failed', 'lock-still-held', 'unknown-meta');
+  if (name === 'retained-meta') {
+    assert.equal(result.status, 0, detail);
+    await absent(live('META-INF/com/google/android/update-binary'));
+    await absent(live('META-INF/com/google/android/updater-script'));
+  }
   if (name === 'lock-still-held') {
     await absent(data('running'));
     await fs.access(data('stopping'));

@@ -1,6 +1,6 @@
 id=usblink-mobile
 name=USBLink Mobile · USB ADB
-version=0.4.7
-versionCode=407
+version=0.4.8
+versionCode=408
 author=一只小柒夏
 description=手机 USB ADB 共享 · VNT 默认 / EasyTier 可选 · 离线局域网 · Android 12+ ARM64 · Magisk / APatch / KernelSU · 建议搭配 Windows 0.4.3+ · 不支持 MTP / OTG

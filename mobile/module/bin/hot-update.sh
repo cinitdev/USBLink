@@ -69,7 +69,10 @@ payload_valid() {
   else
     actual=$("$BUSYBOX" find "$directory" -type f | wc -l)
   fi
-  for optional in payload.sha256 customize.sh README.md .usblink-installing update disable remove skip_mount; do
+  # Most managers omit META-INF. Count only the two known installer files
+  # when a manager extracted them. Unknown files still invalidate the stage.
+  for optional in payload.sha256 customize.sh README.md .usblink-installing update disable remove skip_mount \
+    META-INF/com/google/android/update-binary META-INF/com/google/android/updater-script; do
     [ ! -f "$directory/$optional" ] || actual=$((actual-1))
   done
   [ "$actual" -eq "$count" ]
@@ -284,7 +287,8 @@ if [ ! -f "$WORK/prepared" ]; then
   printf '%s\n' "$TARGET" > "$WORK/target" || exit 1
   if [ "$(build_id "$ACTIVE")" != "$TARGET" ] || ! payload_valid "$ACTIVE"; then
     cp -a "$PENDING" "$WORK/candidate" || fail '新版复制未完成。'
-    rm -f "$WORK/candidate/.usblink-installing" || exit 1
+    meta="$WORK/candidate/META-INF/com/google/android"
+    rm -f "$WORK/candidate/.usblink-installing" "$meta/update-binary" "$meta/updater-script" || exit 1
     payload_valid "$WORK/candidate" && [ "$PAYLOAD_ID" = "$TARGET" ] || fail '候选文件校验失败。'
     if [ -e "$ACTIVE/bin/device_id" ]; then
       valid_device_id "$ACTIVE/bin/device_id" &&

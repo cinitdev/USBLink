@@ -64,38 +64,45 @@ USBLink/
 │  ├─ src/                  React 界面与状态模型
 │  ├─ native/               C++20、Win32、WebView2、USB 与网络控制
 │  ├─ installer/            NSIS 安装、升级和卸载
-│  ├─ vendor/               EasyTier 原版文件
 │  └─ tests/                单元测试及显式运行的 UI／安装器检查
 ├─ mobile/                  Android 模块
 │  ├─ daemon/               app_process 守护进程与测试
 │  ├─ transport/            USB ADB 正式实现、TCP 开发实现
-│  ├─ module/               三种 Root 管理器共用的安装模板
+│  ├─ module/               共用安装模板、Magisk Recovery 入口与生命周期脚本
 │  ├─ webui/                手机界面
 │  ├─ native/               adbd Root 原生适配及许可证
 │  ├─ scripts/              编译、依赖校验、打包
-│  ├─ tools/                需明确授权的独立真机试验工具
-├─ network/                 两端共用的 VNT、EasyTier 核心和离线直连
+│  └─ tests/                安装、热更新和后台生命周期测试
+├─ network/                 两端共用的网络桥和离线直连
+│  ├─ easytier/             两个平台的下载清单、校验脚本与许可
+│  └─ vnt/                  VNT 适配与构建脚本
 ├─ shared/                  两端共用的组网核心选择界面
 ├─ scripts/                 仓库级构建交付入口
-├─ docs/                    文档导航、开发指南与架构说明
-├─ release/                 本地安装包、模块 ZIP、校验文件（不入库）
-└─ artifacts/               本地截图、检查输出、备份（不入库）
+└─ docs/                    文档导航、开发指南与架构说明
 ```
 
-根目录统一维护 npm 依赖。桌面主程序和安装辅助程序使用 C++20。VNT、EasyTier 与网络桥独立构建或随包提供。手机的数据目录仍是 `/data/adb/usblink/`。
+根目录统一维护 npm 依赖。桌面主程序和安装辅助程序使用 C++20。首次构建会下载并校验固定版本的网络依赖，成品内置所需程序。下载缓存、安装包、设备排查记录和本地工具不随源码发布。手机的数据目录仍是 `/data/adb/usblink/`。
 
-## 开发入口
+## 从源码构建
 
-所有命令均在仓库根目录运行；环境要求、产物路径和测试边界见[开发指南](docs/development.md)。
+在 Windows 上按[开发指南](docs/development.md)装好目标平台的编译工具后，进入仓库根目录，按需选择一条命令。首次构建需要联网，会自动安装前端依赖、下载并校验所需组件，无需从旧版安装包复制文件。
 
 ```powershell
-npm ci
+npm run desktop:build      # 只构建 Windows 安装程序
+npm run mobile:build       # 只构建 Android 模块
+npm run build:all          # 依次构建两端
+```
+
+成品在 `release/` 下，包括 `USBLink-<版本>-x64-Setup.exe`、`USBLink-Mobile-<版本>-arm64.zip` 和同名的 SHA-256 校验文件。
+
+### 开发与测试
+
+```powershell
+npm ci                     # 单独准备依赖，或在依赖清单更新后重新安装
 npm run dev                # 桌面浏览器预览
 npm run desktop:test       # 原生隔离测试和 WebView2 加载检查
 npm run desktop:dev        # Windows 原生开发运行
-npm run desktop:build      # 中文 Windows 安装包 + SHA-256 / 权限检查
 npm run mobile:dev         # 手机 WebUI 预览
-npm run mobile:build       # USB ADB 模块：检查、编译、打包
 ```
 
 当前正式版提供 [Windows **0.4.6** 安装程序](https://github.com/cinitdev/USBLink/releases/download/v0.4.6/USBLink-0.4.6-x64-Setup.exe) 和 [Android **0.4.7** 模块](https://github.com/cinitdev/USBLink/releases/download/v0.4.6/USBLink-Mobile-0.4.7-arm64.zip)。[发布页](https://github.com/cinitdev/USBLink/releases/tag/v0.4.6)提供完整更新日志与 SHA-256 校验文件。

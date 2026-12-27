@@ -6,7 +6,6 @@
 *.png binary
 *.ico binary
 
-# These upstream assets (including the license) have embedded SHA-256 checks.
-# Preserve their exact bytes on every checkout.
-desktop/vendor/easytier/** -text
-mobile/vendor/easytier/** -text
+# Preserve upstream license text and the exact Magisk shell installer.
+network/easytier/LICENSE* -text
+mobile/module/META-INF/com/google/android/* text eol=lf
