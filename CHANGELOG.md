@@ -1,10 +1,19 @@
 # 更新日志
 
-## Mobile v0.4.8 · 模块安装入口和源码目录整理（未发布）
+## Windows / Mobile v0.4.8 · 2026-12-27（正式发布）
 
-- 在模块 ZIP 根目录加入 Magisk 标准 Recovery 安装脚本和 `#MAGISK` 标记。构建结束时验证两个文件的路径、内容以及运行文件清单。
+[下载 v0.4.8](https://github.com/cinitdev/USBLink/releases/tag/v0.4.8) · [对比上一正式版](https://github.com/cinitdev/USBLink/compare/v0.4.6...v0.4.8)
+
+本次两端版本号统一为 **0.4.8**，主要改进手机模块安装和从源码构建的流程。Windows 可覆盖安装。Android 12 及以上 ARM64 设备建议通过 Magisk、APatch 或 KernelSU 管理器刷入，首次安装后需重启。已有模块更新时调试连接可能中断，完成后请在电脑上手动重连。
+
+### Android 安装与热更新
+
+- 模块 ZIP 新增 `META-INF/com/google/android/update-binary` 和 `updater-script`，分别使用 Magisk 官方安装脚本和 `#MAGISK` 标记。构建结束时验证两个文件的路径、内容、安装脚本执行权限和运行文件清单。
 - 热更新兼容管理器跳过或保留这两个安装文件的情况，仍拒绝清单以外的未知文件。Recovery 路径需已安装 Magisk 且能访问数据分区，尚未进行实体 Recovery 刷入测试。
-- Windows 和 Android 共用 `network/easytier/` 下的下载清单和校验脚本。构建时获取原版组件，Git 不再跟踪预编译的 EXE、DLL、驱动和本地排查工具。
+
+### 源码与构建
+
+- Windows 和 Android 共用 `network/easytier/` 下的下载清单和校验脚本。构建时获取原版组件，Git 不再跟踪预编译的 EXE、DLL、驱动和本地排查工具。成品仍内置 VNT 和 EasyTier，用户无需另装组网客户端。
 - 从全新源码构建时自动准备前端依赖。新增 `npm run build:all`，也可独立构建各端。Windows 原生依赖下载支持断点续传，修正不同 PowerShell 版本混用时找不到校验命令的问题。
 - 将手机 USB 回环测试的对端与本机运行中的 USBLink 隔离，等待实际写入开始后再验证传输中的取消行为。
 - 修正 Windows PowerShell 5 对 Java 标准错误流的处理。正常的日志警告会显示在构建输出里，测试失败或命令返回非零时仍停止打包。

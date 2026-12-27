@@ -105,7 +105,7 @@ npm run desktop:dev        # Windows 原生开发运行
 npm run mobile:dev         # 手机 WebUI 预览
 ```
 
-当前正式版提供 [Windows **0.4.6** 安装程序](https://github.com/cinitdev/USBLink/releases/download/v0.4.6/USBLink-0.4.6-x64-Setup.exe) 和 [Android **0.4.7** 模块](https://github.com/cinitdev/USBLink/releases/download/v0.4.6/USBLink-Mobile-0.4.7-arm64.zip)。[发布页](https://github.com/cinitdev/USBLink/releases/tag/v0.4.6)提供完整更新日志与 SHA-256 校验文件。
+当前正式版提供 [Windows **0.4.8** 安装程序](https://github.com/cinitdev/USBLink/releases/download/v0.4.8/USBLink-0.4.8-x64-Setup.exe) 和 [Android **0.4.8** 模块](https://github.com/cinitdev/USBLink/releases/download/v0.4.8/USBLink-Mobile-0.4.8-arm64.zip)。[发布页](https://github.com/cinitdev/USBLink/releases/tag/v0.4.8)提供完整更新日志与 SHA-256 校验文件。
 
 ## 文档与第三方组件
 
