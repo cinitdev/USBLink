@@ -1,3 +1,4 @@
+import { desktopOrigin, mockWebView } from './webview-fixture.mjs';
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdir } from "node:fs/promises";
@@ -7,6 +8,7 @@ const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL 
 const page = await browser.newPage({ viewport: { width: 820, height: 600 } });
 const errors = [];
 page.on("pageerror", error => errors.push(error.message));
+await mockWebView(page);
 await page.addInitScript(() => {
   localStorage.setItem("usblink.autoRefresh", "false");
   const device = { busId: "3-2", vidPid: "18d1:4ee7", name: "测试手机", detail: "Android", friendlyName: true, shared: true, attached: false };
@@ -14,7 +16,7 @@ await page.addInitScript(() => {
     calls: {}, devices: [device], mounted: [{ ...device, host: "10.126.126.2", port: 1, attached: true }], phase: "starting", problem: null, deferLocal: false,
     finishCleanup() { this.devices = this.devices.map(d => ({ ...d, shared: false, attached: false })); this.mounted = []; this.phase = "ready"; this.problem = null; },
   };
-  window.__TAURI_INTERNALS__ = { async invoke(command) {
+  window.mockDesktop = { async invoke(command) {
     state.calls[command] = (state.calls[command] || 0) + 1;
     switch (command) {
       case "get_sharing_session": return { phase: state.phase, ready: state.phase === "ready", problem: state.problem };
@@ -37,7 +39,7 @@ await page.addInitScript(() => {
   } };
 });
 try {
-  await page.goto(process.env.USBLINK_TEST_URL || "http://127.0.0.1:5173");
+  await page.goto(desktopOrigin);
   const notice = page.locator(".sharing-session-status");
   const share = page.getByRole("button", { name: "共享所选设备", exact: true });
   const check = page.getByRole("checkbox", { name: "选择 测试手机", exact: true });

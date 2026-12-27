@@ -10,11 +10,19 @@ $taskUninstallKey = "Software\Microsoft\Windows\CurrentVersion\Uninstall\$taskPr
 $taskProductKey = "Software\CinitDev\$taskProduct"
 $taskRunKey = 'Software\Microsoft\Windows\CurrentVersion\Run'
 $taskRegistry = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser, [Microsoft.Win32.RegistryView]::Registry64)
-$taskCompiler = Join-Path $env:LOCALAPPDATA 'tauri/NSIS/makensis.exe'
-$taskGenerated = Join-Path $taskProject 'desktop/src-tauri/target/release/nsis/x64'
+$taskCompiler = (Get-Command 'makensis.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+if (!$taskCompiler) {
+    $taskCompiler = @(
+        (Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'),
+        (Join-Path $env:ProgramFiles 'NSIS/makensis.exe'),
+        (Join-Path $env:LOCALAPPDATA 'tauri/NSIS/makensis.exe')
+    ) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+}
+$taskGenerated = Join-Path $taskProject 'desktop/native/build/release/nsis/x64'
 $taskExe = Join-Path $taskInstall "$taskProduct.exe"
 $taskSentinel = Join-Path $taskInstall 'preserved-user-file.txt'
 $taskManifest = Join-Path $taskRoot 'fixture.json'
+. (Join-Path $taskProject 'scripts/build-windows.ps1')
 
 function Assert-WorkspacePath([string]$Path) {
     $resolved = [IO.Path]::GetFullPath($Path)
@@ -22,9 +30,12 @@ function Assert-WorkspacePath([string]$Path) {
 }
 function Run-Installer([string]$Path, [string]$Arguments) {
     Assert-WorkspacePath $Path
+    # QA artifacts can inherit a Low label before NSIS can even start.
+    Set-InstallerIntegrity $Path
     $process = Start-Process -FilePath $Path -ArgumentList $Arguments -WindowStyle Hidden -PassThru
     if (-not $process.WaitForExit(30000)) { throw 'Fixture did not finish in 30 seconds; inspect it before continuing' }
     $process.Refresh()
+    Write-Verbose "$Path returned $($process.ExitCode)"
     return $process.ExitCode
 }
 function Assert-Registration([string]$ExpectedVersion) {
@@ -41,6 +52,7 @@ function Assert-Preserved {
 
 try {
     if ($Action -eq 'Prepare') {
+        if (!$taskCompiler) { throw 'NSIS 3 makensis.exe is required' }
         if ((Test-Path $taskRoot) -or (Test-Path $taskProfile)) { throw 'Fixture directories already exist; do not overwrite an earlier test' }
         foreach ($key in @($taskUninstallKey,$taskProductKey)) {
             $existing = $taskRegistry.OpenSubKey($key)
@@ -52,22 +64,26 @@ try {
         foreach ($shortcut in $shortcuts) { if (Test-Path $shortcut) { throw 'Fixture shortcut already exists' } }
         New-Item -ItemType Directory -Path $taskRoot,(Join-Path $taskRoot 'payload'),(Join-Path $taskRoot 'baseline-payload'),(Join-Path $taskRoot 'holder') | Out-Null
         $payload = Join-Path $taskRoot "payload/$taskProduct.exe"
-        Copy-Item -LiteralPath (Join-Path $taskProject 'desktop/src-tauri/target/release/USBLink.exe') -Destination $payload
+        Copy-Item -LiteralPath (Join-Path $taskProject 'desktop/native/build/release/USBLink.exe') -Destination $payload
         $baselinePayload = Join-Path $taskRoot "baseline-payload/$taskProduct.exe"
         [IO.File]::WriteAllBytes($baselinePayload, ([IO.File]::ReadAllBytes($payload) + [Text.Encoding]::UTF8.GetBytes('fixture baseline overlay')))
         $source = [IO.File]::ReadAllText((Join-Path $taskGenerated 'installer.nsi'))
-        # A fixture must never launch the real payload under a renamed filename.
-        $source = $source.Replace('!define MUI_FINISHPAGE_RUN' + "`r`n",'').Replace('!define MUI_FINISHPAGE_RUN' + "`n",'')
+        # The isolated bundle ID disables both app launch and legacy service migration.
         # Prove an update never invokes the previous uninstaller, even silently.
         $source = ('!macro NSIS_HOOK_POSTUNINSTALL' + "`n" + '  FileOpen $0 "' + (Join-Path $taskRoot 'uninstalled.signal') + '" w' + "`n" + '  FileClose $0' + "`n!macroend`n") + $source
         $source = $source.Replace('!define PRODUCTNAME "USBLink"', '!define PRODUCTNAME "USBLinkInstallerQA"').Replace('!define MAINBINARYNAME "USBLink"','!define MAINBINARYNAME "USBLinkInstallerQA"').Replace('!define BUNDLEID "dev.cinit.usblink"','!define BUNDLEID "dev.cinit.usblink.installer-qa"')
+        if (!$source.Contains('!define BUNDLEID "dev.cinit.usblink.installer-qa"') -or
+            !$source.Contains('!define MAINBINARYNAME "USBLinkInstallerQA"') -or
+            !$source.Contains('!define PRODUCTNAME "USBLinkInstallerQA"')) {
+            throw 'The test product must be isolated from all USBLink registration and service migration.'
+        }
         foreach ($spec in @(@('baseline','0.2.17',$baselinePayload),@('update',$taskVersion,$payload))) {
             $name,$version,$binary = $spec
             $script = $source -replace '(?m)^!define MAINBINARYSRCPATH .*$', ('!define MAINBINARYSRCPATH "' + $binary + '"')
             $script = $script -replace '(?m)^!define VERSION .*$', ('!define VERSION "' + $version + '"')
             $script = $script -replace '(?m)^!define VERSIONWITHBUILD .*$', ('!define VERSIONWITHBUILD "' + $version + '.0"')
             $script = $script -replace '(?m)^!define OUTFILE .*$', ('!define OUTFILE "' + (Join-Path $taskRoot "$name-setup.exe") + '"')
-            $script = $script.Replace('!include "utils.nsh"', ('!include "' + (Join-Path $taskGenerated 'utils.nsh') + '"')).Replace('!include "FileAssociation.nsh"', ('!include "' + (Join-Path $taskGenerated 'FileAssociation.nsh') + '"'))
+            $script = $script.Replace('!include "utils.nsh"', ('!include "' + (Join-Path $taskGenerated 'utils.nsh') + '"'))
             $path = Join-Path $taskRoot "$name.nsi"
             [IO.File]::WriteAllText($path,$script,[Text.UTF8Encoding]::new($true))
             & $taskCompiler /V2 $path
@@ -125,6 +141,8 @@ SectionEnd
             foreach ($signal in @('release.signal','held.signal')) { $path=Join-Path $taskRoot "holder/$signal"; if (Test-Path $path) { Remove-Item -LiteralPath $path } }
             $path = Join-Path $taskRoot "holder/$taskProduct.exe"
             if ($LockOnly) { $copy=Join-Path $taskRoot 'holder/SessionHolder.exe';Copy-Item -LiteralPath $path -Destination $copy;$path=$copy }
+            Assert-WorkspacePath $path
+            Set-InstallerIntegrity $path
             $process = Start-Process -FilePath $path -WindowStyle Hidden -PassThru
             $process.Id | Set-Content (Join-Path $taskRoot 'holder/pid.txt')
             $deadline = [DateTime]::UtcNow.AddSeconds(5)

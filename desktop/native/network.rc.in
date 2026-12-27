@@ -1,0 +1,4 @@
+101 RCDATA "@network_dir@/usblink-net.exe"
+102 RCDATA "@network_dir@/usblink-vnt.exe"
+103 RCDATA "@network_dir@/easytier-core.exe"
+104 RCDATA "@network_dir@/easytier-cli.exe"

@@ -1,8 +1,8 @@
 $ErrorActionPreference = 'Stop'
 $taskRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $taskVersion = (Get-Content -LiteralPath (Join-Path $taskRoot 'package.json') -Raw | ConvertFrom-Json).version
-$taskInstaller = Join-Path $taskRoot "desktop/src-tauri/target/release/bundle/nsis/USBLink_${taskVersion}_x64-setup.exe"
-$taskBinary = Join-Path $taskRoot 'desktop/src-tauri/target/release/USBLink.exe'
+$taskInstaller = Join-Path $taskRoot "desktop/native/build/release/bundle/nsis/USBLink_${taskVersion}_x64-setup.exe"
+$taskBinary = Join-Path $taskRoot 'desktop/native/build/release/USBLink.exe'
 $taskInstallDir = [IO.Path]::GetFullPath((Join-Path $taskRoot 'artifacts/test-results/installer-smoke/install space'))
 if (-not $taskInstallDir.StartsWith($taskRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw 'Test path is outside the workspace' }
 if (Test-Path -LiteralPath $taskInstallDir) { throw 'Test install directory already exists; refusing to overwrite it' }
@@ -14,6 +14,7 @@ foreach ($taskKey in @($taskUninstallKey, $taskProductKey)) {
     $taskExisting = $taskRegistry.OpenSubKey($taskKey)
     if ($taskExisting) { $taskExisting.Dispose(); throw "An existing USBLink installation key must be preserved: $taskKey" }
 }
+if (Get-Service -Name 'USBLinkEasyTier' -ErrorAction SilentlyContinue) { throw 'Legacy service found. Use the isolated installer fixture instead.' }
 if (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'USBLink*' }) { throw 'Close USBLink before running the installer test' }
 $taskShortcuts = @(
     (Join-Path ([Environment]::GetFolderPath('Programs')) 'USBLink.lnk'),
@@ -38,9 +39,15 @@ try {
     if ($taskProcess.ExitCode -ne 0) { throw "Installer exit code: $($taskProcess.ExitCode)" }
     if ((Get-FileHash -LiteralPath $taskInstalled -Algorithm SHA256).Hash -ne $taskExpectedHash) { throw 'Installed binary hash mismatch' }
     if (-not (Test-Path -LiteralPath $taskUninstaller)) { throw 'Uninstaller missing' }
-    foreach ($taskResource in @('THIRD_PARTY_NOTICES.md', 'licenses/LICENSE-EasyTier.txt')) {
-        if (-not (Test-Path -LiteralPath (Join-Path $taskInstallDir $taskResource))) { throw "Missing bundled notice: $taskResource" }
+    foreach ($taskResource in @('THIRD_PARTY_NOTICES.md', 'licenses/NETWORK-LICENSES.txt', 'licenses/LICENSE-TAURI-TEMPLATE.txt',
+        'licenses/LICENSE-OpenSSL.txt', 'licenses/LICENSE-WebView2.txt', 'licenses/NOTICE-WebView2.txt', 'licenses/LICENSE-json.txt')) {
+        $taskSource = Join-Path (Split-Path $taskBinary -Parent) $taskResource
+        if ((Get-FileHash -LiteralPath (Join-Path $taskInstallDir $taskResource)).Hash -ne (Get-FileHash -LiteralPath $taskSource).Hash) {
+            throw "Bundled resource hash mismatch: $taskResource"
+        }
     }
+    & "$taskRoot/desktop/native/build/out/VerifyResources.exe" $taskInstalled "$taskRoot/desktop/dist" "$taskRoot/network/build/windows"
+    if ($LASTEXITCODE) { throw 'Installed embedded network or UI assets differ from the build' }
     $taskEntry = $taskRegistry.OpenSubKey($taskUninstallKey)
     if (-not $taskEntry) { throw 'Windows uninstall registration missing' }
     try {

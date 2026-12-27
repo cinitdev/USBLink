@@ -7,17 +7,17 @@ import {
   Open20Regular, PlugConnected20Regular, PlugDisconnected20Regular, Power20Regular,
   Settings20Regular, ShieldCheckmark20Filled, Storage20Regular, UsbPlug20Regular,
 } from "@fluentui/react-icons";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, nativeApp } from "./native.mjs";
 import { useAttachedDevices } from "./useAttachedDevices.js";
 import { sameDevice } from "./usb-state.mjs";
 import { isPhoneDevice } from "./device-categories.mjs";
 import { canUsePeer, enumerationProblem, mergePeerPresence, peerStatusLabel, adbConnectCommand } from "./peer-state.mjs";
-import { readStored, readBoolean, writeStored, removeStored, normalizeRelay } from "./preferences.mjs";
+import { readStored, readBoolean, writeStored, removeStored } from "./preferences.mjs";
 import { ConnectionPage } from "./ConnectionPage.jsx";
+import { NetworkEngine, engineName } from "../../shared/NetworkEngine.jsx";
 import { sourceDeviceRows, sourceDeviceKey, selectedSourceBusIds, previewNetworkPeers } from "./network-devices.mjs";
 import { canConnectUsbPeer } from './usb-occupancy.mjs';
 
-const nativeApp = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const previewUnpaired = !nativeApp && new URLSearchParams(window.location.search).has("unpaired");
 const previewLegacy = !nativeApp && new URLSearchParams(window.location.search).has("legacy");
 const previewAndroid = !nativeApp && new URLSearchParams(window.location.search).get("android");
@@ -27,7 +27,7 @@ const previewUnlimited = !nativeApp && new URLSearchParams(window.location.searc
 const previewOccupied = !nativeApp && new URLSearchParams(window.location.search).has("occupied");
 const previewPortFailure = previewAndroid === "usb" && new URLSearchParams(window.location.search).get("portError");
 const defaultRelay = "tcp://183.230.36.171:11010";
-const legacyRelay = "tcp://public.easytier.top:11010";
+const legacyRelay = defaultRelay;
 const demoPairingCode = "USBLINK1-eyJ2ZXJzaW9uIjoxLCJuZXR3b3JrX25hbWUiOiJ1c2JsaW5rLWRlbW8iLCJuZXR3b3JrX3NlY3JldCI6ImRlbW8iLCJyZWxheSI6InRjcDovL3B1YmxpYy5lYXN5dGllci50b3A6MTEwMTAifQ";
 const demoPeers = previewMulti ? previewNetworkPeers(12) : previewAndroid ? [{ name: "USBLink-Android", ip: "10.126.126.2", online: previewAndroid !== 'offline', usbReady: previewAndroid === 'usb', usbKind: previewAndroid.startsWith('usb') ? 'android-adb-experimental' : 'usbip', os: 'android', adbReady: previewAndroid === 'ready', adbState: previewAndroid, latency: '3.5', tunnel: 'udp' }] : [{ name: "OFFICE-PC", ip: "10.126.126.2", online: true, os: "windows", latency: "3.5", tunnel: "udp" }];
 if (previewAndroid) for (const peer of demoPeers) peer.sharingInfo = { enabled: true, elapsedMs: 720000, remainingMs: previewUnlimited ? -1 : 1800000, limitMinutes: previewUnlimited ? 0 : 30, access: 'unrestricted', sampledAt: Date.now() };
@@ -43,8 +43,9 @@ if (previewOccupied) {
 const demoMesh = previewUnpaired
   ? { configured: false, running: false, localIp: null, networkName: null, relay: defaultRelay, peerCount: 0, peers: [], pairingCode: null, problem: null, needsRepair: false }
   : previewLegacy
-  ? { configured: true, running: false, localIp: null, networkName: "usblink-legacy000001", relay: legacyRelay, peerCount: 0, peers: [], pairingCode: null, problem: "默认公共节点已经失效，请修复连接", needsRepair: true }
+  ? { configured: true, running: false, localIp: null, networkName: "usblink-legacy000001", relay: legacyRelay, peerCount: 0, peers: [], pairingCode: null, problem: "内置网络进程已退出，请重新启动", needsRepair: true }
   : { configured: true, running: true, localIp: "10.126.126.1", networkName: "usblink-7f2a94c1830b", relay: defaultRelay, peerCount: demoPeers.filter(peer => peer.online).length, peers: demoPeers, pairingCode: null, problem: null, needsRepair: false };
+if (!nativeApp) Object.assign(demoMesh, { engine: "vnt", backend: demoMesh.running ? "Running" : "Stopped" });
 if (previewLan && demoMesh.configured) Object.assign(demoMesh, { relayConnected: false, lan: { scanning: true, discovered: demoPeers.filter(peer=>peer.path==='lan').length, connected: demoPeers.filter(peer=>peer.path==='lan'&&peer.online).length, problem: null } });
 if (previewLan && new URLSearchParams(window.location.search).get('lan') === 'error') demoMesh.lan = { scanning: false, discovered: 0, connected: 0, needsRepair: false, problem: '无法监听 192.168.1.2:3242：端口已被其他程序占用（系统错误 10048）' };
 const demoEnvironment = {
@@ -147,7 +148,7 @@ export default function App() {
   const localRequest = useRef(0);
   const localPending = useRef(null);
   const environmentPending = useRef(null);
-  const relayDirty = useRef(false);
+
   const meshIdentity = useRef("");
   const toastTimer = useRef(null);
   const preferencePending = useRef(false);
@@ -214,14 +215,14 @@ export default function App() {
   }, [hidePairingCode]);
   const [joinCode, setJoinCode] = useState("");
   const [joinProblem, setJoinProblem] = useState("");
-  const [relayProblem, setRelayProblem] = useState("");
+
   const [confirmLeave, setConfirmLeave] = useState(false);
-  const [relayDraft, setRelayDraft] = useState(() => {
-    const saved = readStored("usblink.relay");
-    return !saved || saved === legacyRelay ? defaultRelay : saved;
-  });
+
+
+
+
   const [checkingComponents, setCheckingComponents] = useState(false);
-  const [savedRelay, setSavedRelay] = useState(relayDraft);
+
   const [installingComponents, setInstallingComponents] = useState([]);
   const [openingDownload, setOpeningDownload] = useState("");
   const [prefs, setPrefs] = useState(() => ({
@@ -280,10 +281,10 @@ export default function App() {
       setRemoteDevices([]); setRemoteSelected(new Set()); setRemoteLoading(false); setRemoteProblem("");
     }
     meshIdentity.current = identity;
-    if (next.configured) {
-      setSavedRelay(next.relay || defaultRelay);
-      if (!relayDirty.current) setRelayDraft(next.relay || defaultRelay);
-    }
+
+
+
+
     setSelectedPeerIp(selectedIp);
   }, []);
 
@@ -460,10 +461,10 @@ export default function App() {
     backend("ensure_mesh_service_current", { meshIp: mesh.localIp || null })
       .then((changed) => {
         setMeshServiceReady(true); setMeshServiceProblem("");
-        if (changed) notify("EasyTier 服务配置已升级，正在重新连接");
+        if (changed) notify("网络服务配置已升级，正在重新连接");
       })
       .catch((error) => {
-        const message = `EasyTier 服务配置检查失败：${String(error)}。请点击“修复连接”重试`;
+        const message = `网络服务配置检查失败：${String(error)}。请点击“修复连接”重试`;
         setMeshServiceProblem(message); notify(message, "error");
       })
       .finally(() => { endOperation(); refreshMesh(); });
@@ -502,7 +503,7 @@ export default function App() {
   const createNetwork = async () => {
     if (!beginOperation("mesh-create")) return;
     try {
-      const result = await backend("create_mesh", { relay: savedRelay }, { ...demoMesh, configured: true, running: true, relay: savedRelay, localIp: "10.126.126.1", networkName: "usblink-7f2a94c1830b", pairingCode: demoPairingCode });
+      const result = await backend("create_mesh", { relay: defaultRelay }, { ...demoMesh, configured: true, running: true, relay: defaultRelay, localIp: "10.126.126.1", networkName: "usblink-7f2a94c1830b", pairingCode: demoPairingCode });
       applyMesh(result); setEnvironment((old) => ({ ...old, meshConfigured: true, meshRunning: result.running, meshIp: result.localIp, meshPeerCount: result.peerCount }));
       notify("加密连接已创建，配对码可以发给另一台电脑");
     } catch (error) { notify(String(error), "error"); }
@@ -540,7 +541,7 @@ export default function App() {
 
   const restartNetwork = async () => {
     if (!beginOperation("mesh-restart")) return;
-    try { const result = await backend("restart_mesh", {}, mesh); applyMesh(result); notify("EasyTier 网络已重新启动"); }
+    try { const result = await backend("restart_mesh", {}, mesh); applyMesh(result); notify("设备网络已重新启动"); }
     catch (error) { notify(String(error), "error"); }
     finally { endOperation(); }
   };
@@ -578,25 +579,18 @@ export default function App() {
     finally { endOperation(); }
   };
 
-  const saveRelay = async () => {
-    if (relayDraft.trim() === savedRelay) return;
-    let relay;
-    try { relay = normalizeRelay(relayDraft); }
-    catch (error) { setRelayProblem(error.message); return; }
-    if (!beginOperation("mesh-relay")) return;
-    setRelayProblem("");
+  const changeEngine = async (engine) => {
+    if (!beginOperation("mesh-engine")) return false;
     try {
-      if (mesh.configured) {
-        const result = await backend("change_mesh_relay", { relay }, { ...mesh, relay, pairingCode: null });
-        relayDirty.current = false; applyMesh(result);
-      } else { relayDirty.current = false; setRelayDraft(relay); }
-      writeStored("usblink.relay", relay);
-      setSavedRelay(relay);
-      notify(mesh.configured ? "中继地址已更新" : "默认中继地址已保存");
-    } catch (error) { setRelayProblem(String(error)); }
-    finally { endOperation(); }
+      const next = await backend("set_network_engine", { engine }, {
+        ...mesh, engine,
+      });
+      applyMesh(next);
+      notify(`已切换到 ${engineName(next.engine)}，配对码已保留`);
+      return true;
+    } catch (error) { notify(String(error), "error"); return false; }
+    finally { endOperation(); refreshMesh(); }
   };
-
   const share = async (busIds) => {
     busIds = busIds.filter(id => devices.some(device => device.busId === id && !device.shared));
     if (!busIds.length || localProblem || !mesh.running || !meshServiceReady) return; if (!beginOperation("share")) return;
@@ -765,14 +759,14 @@ export default function App() {
         <button aria-current={page === "connections" ? "page" : undefined} aria-label="连接" title="连接" className={page === "connections" ? "active" : ""} onClick={() => setPage("connections")}><ArrowSync20Regular /><span>连接</span></button>
         <button aria-current={page === "settings" ? "page" : undefined} aria-label="设置" title="设置" className={page === "settings" ? "active" : ""} onClick={() => setPage("settings")}><Settings20Regular /><span>设置</span></button>
       </nav>
-      <div className="network-state"><StatusDot online={displayedMesh.running} /><div><strong>{displayedMesh.problem ? "连接异常" : displayedMesh.running ? "加密网络" : mesh.configured ? "正在连接" : "尚未配对"}</strong><span>{mesh.localIp || "无需注册账号"}</span></div></div>
+      <div className="network-state"><StatusDot online={displayedMesh.running} /><div><strong>{displayedMesh.problem ? "连接异常" : displayedMesh.running ? "加密网络" : mesh.configured ? "正在连接" : "尚未配对"}</strong><span>{mesh.address || (mesh.configured ? "局域网优先" : "等待加入网络")}</span></div></div>
     </aside>
     <main className="workspace">
       {previewMulti && <p className="preview-notice" role="status">多设备交互预览 · 以下为示例数据，不会操作真实 USB。</p>}
       {!sharingSession.ready && <p className="usb-status-warning sharing-session-status" role="status"><ErrorCircle20Regular />{sharingSession.problem || (sharingSession.phase === "closing" ? "正在停止共享并断开 USB，完成后退出…" : "正在清理上次遗留的 USB 共享和挂载，请稍候…")}{sharingSession.phase === "failed" && <button className="text-action" disabled={!!busy} onClick={retrySharingCleanup}>重新清理 USB</button>}</p>}
       {page === "devices" && <DevicePage activeBusIds={activeBusIds} category={deviceCategory} setCategory={setDeviceCategory} openingDownload={openingDownload} environment={environment} mesh={displayedMesh} localProblem={localProblem} sharingProblem={sharingProblem} devices={devices} selected={selected} selectedPeer={selectedPeer} peerMenu={peerMenu} setPeerMenu={setPeerMenu} peers={peers} setSelectedPeerIp={selectPeer} toggle={toggle} setSelected={setSelected} busy={effectiveBusy} localLoading={localLoading} refresh={() => refreshLocal()} share={share} repairSharing={repairSharing} unshare={unshare} openDownload={openDownload} setPage={setPage} />}
       {page === "connections" && <ConnectionPage PairingSetup={PairingSetup} AndroidPeerPanel={AndroidPeerPanel} DependencyEmpty={DependencyEmpty} activeBusIds={activeBusIds} joinProblem={joinProblem} hidePairingCode={hidePairingCode} openingDownload={openingDownload} environment={environment} mesh={displayedMesh} createNetwork={createNetwork} joinNetwork={joinNetwork} joinCode={joinCode} setJoinCode={value => { setJoinCode(value); setJoinProblem(""); }} pairingCode={pairingCode} revealAndCopyCode={revealAndCopyCode} revealPairingCode={revealPairingCode} restartNetwork={restartNetwork} repairNetwork={repairNetwork} repairLanNetwork={repairLanNetwork} leaveNetwork={() => setConfirmLeave(true)} peers={peers} selectedPeer={selectedPeer} setSelectedPeerIp={selectPeer} devices={remoteRows} attached={attached} remoteLoading={remoteLoading} remoteProblem={remoteProblem} selected={remoteSelectedBusIds} setSelected={selectRemoteBusIds} toggle={(id) => toggle(id, true)} busy={effectiveBusy || (!meshReady ? "initializing" : "")} refresh={() => { refreshMesh(); refreshRemote(true); attached.refresh(); }} attach={attach} stopAll={stopAll} stopDevice={stopDevice} detachingDevice={detachingDevice} openDownload={openDownload} />}
-      {page === "settings" && <SettingsPage environment={environment} mesh={mesh} prefs={prefs} savingPreference={savingPreference} updatePreference={updatePreference} openDownload={openDownload} installingComponents={installingComponents} openingDownload={openingDownload} cancelWaiting={kind => setInstallingComponents(old => old.filter(item => item !== kind))} savedRelay={savedRelay} relayProblem={relayProblem} checkingComponents={checkingComponents} checkComponents={checkComponents} relayDraft={relayDraft} setRelayDraft={(value) => { relayDirty.current = value.trim() !== savedRelay; setRelayDraft(value); setRelayProblem(""); }} saveRelay={saveRelay} busy={effectiveBusy} />}
+      {page === "settings" && <SettingsPage environment={environment} mesh={mesh} prefs={prefs} savingPreference={savingPreference} updatePreference={updatePreference} openDownload={openDownload} installingComponents={installingComponents} openingDownload={openingDownload} cancelWaiting={kind => setInstallingComponents(old => old.filter(item => item !== kind))} checkingComponents={checkingComponents} checkComponents={checkComponents} changeEngine={changeEngine} busy={effectiveBusy} />}
     </main>
     {confirmLeave && <ConfirmDialog busy={effectiveBusy} onCancel={() => setConfirmLeave(false)} onConfirm={leaveNetwork} title="退出当前网络？" action="确认退出网络">退出会删除本机保存的配对信息。切换手机或电脑只需选择网络设备，无需退出；已有 USB 挂载仍可在连接页单独断开。</ConfirmDialog>}
     {repairTarget && <ConfirmDialog busy={effectiveBusy} onCancel={() => setRepairTarget(null)} onConfirm={repairPort} title="重启 USBip 虚拟控制器？" action={repairTarget.idle ? "重启虚拟控制器" : "断开并重启"}>
@@ -854,8 +848,8 @@ function DevicePage({ activeBusIds, category, setCategory, openingDownload, envi
     {mesh.problem && <p className="usb-status-warning" role="status"><ErrorCircle20Regular />{mesh.problem}<button className="text-action" onClick={() => setPage("connections")}>前往连接</button></p>}
     {localProblem && <p className="usb-status-warning" role="status"><ErrorCircle20Regular />本机设备状态待确认，请刷新后重试：{localProblem}</p>}
     {sharingProblem && <p className="usb-status-warning" role="status"><ErrorCircle20Regular />{sharingProblem}</p>}
-    <section className="connection-overview"><div className="machine"><span>本机</span><div><Desktop20Regular /><p><strong>{environment.computerName}</strong><small>{mesh.localIp || "尚未加入加密网络"}</small></p></div></div><div className={`connection-line ${selectedPeer?.online ? "connected" : ""}`}><i /><b><LockClosed16Filled /></b><i /></div><div className="machine remote"><span>网络设备</span><PeerPicker compact disabled={!!busy} selectedPeer={selectedPeer} peers={peers} open={peerMenu} setOpen={setPeerMenu} select={setSelectedPeerIp} /></div></section>
-    {!mesh.configured ? <DependencyEmpty icon={ArrowRight20Regular} title="先加入设备网络" text="无需账号，让手机和电脑使用同一个配对码加入网络。" action="前往连接" onClick={() => setPage("connections")} /> : !environment.usbipdInstalled ? <DependencyEmpty title="USB 共享服务尚未安装" text="安装免费的 usbipd-win 后即可共享本机 USB 设备。" action={openingDownload === "usbipd" ? "正在打开…" : "打开安装页面"} disabled={!!openingDownload} onClick={() => openDownload("usbipd")} /> : <section className="device-categories">
+    <section className="connection-overview"><div className="machine"><span>本机</span><div><Desktop20Regular /><p><strong>{environment.computerName}</strong><small>{mesh.address || (mesh.running ? "局域网" : "尚未加入加密网络")}</small></p></div></div><div className={`connection-line ${selectedPeer?.online ? "connected" : ""}`}><i /><b><LockClosed16Filled /></b><i /></div><div className="machine remote"><span>网络设备</span><PeerPicker compact disabled={!!busy} selectedPeer={selectedPeer} peers={peers} open={peerMenu} setOpen={setPeerMenu} select={setSelectedPeerIp} /></div></section>
+    {!mesh.configured ? <DependencyEmpty icon={ArrowRight20Regular} title="先加入设备网络" text="使用配对码加入同一网络，异地连接时两端选择相同的组网核心。" action="前往连接" onClick={() => setPage("connections")} /> : !environment.usbipdInstalled ? <DependencyEmpty title="USB 共享服务尚未安装" text="安装免费的 usbipd-win 后即可共享本机 USB 设备。" action={openingDownload === "usbipd" ? "正在打开…" : "打开安装页面"} disabled={!!openingDownload} onClick={() => openDownload("usbipd")} /> : <section className="device-categories">
       <div className="device-tabs" role="tablist" aria-label="USB 设备分类">{categories.map(item => <button key={item.id} id={`device-tab-${item.id}`} type="button" role="tab" aria-selected={category === item.id} aria-controls="device-category-panel" tabIndex={category === item.id ? 0 : -1} disabled={!!busy} onClick={() => changeCategory(item.id)} onKeyDown={event => navigateCategory(event, categories.indexOf(item))}>{item.label}<span className="badge">{item.devices.length}</span></button>)}</div>
       <div className="device-category-panel" id="device-category-panel" role="tabpanel" aria-labelledby={`device-tab-${category}`}>
         <DeviceTable activeBusIds={activeBusIds} title="可共享的 USB 设备" devices={current.devices} selected={selected} all={all} onAll={() => setSelected(all ? new Set() : new Set(available.map(item => item.busId)))} toggle={toggle} busy={busy} loading={localLoading} share={share} unshare={unshare} unavailable={!!localProblem || !mesh.running} stopUnavailable={!!localProblem} connectionKnown={!localProblem} emptyTitle={category === "all" ? undefined : category === "phones" ? "暂未识别到手机" : "没有发现其他 USB 设备"} />
@@ -911,17 +905,20 @@ function DeviceTable({ activeBusIds, title, devices, selected, all, onAll, toggl
 }
 
 function DependencyEmpty({ icon: Icon = Open20Regular, title, text, action, onClick, disabled = false }) { return <section className="dependency-empty"><span><PlugDisconnected20Regular /></span><h2>{title}</h2><p>{text}</p><button className="primary-button small" disabled={disabled} onClick={onClick}><Icon />{action}</button></section>; }
-function SettingsPage({ environment, prefs, savingPreference, updatePreference, openDownload, installingComponents, openingDownload, cancelWaiting, checkingComponents, checkComponents, relayDraft, setRelayDraft, savedRelay, relayProblem, saveRelay, busy }) {
-  const dirty = relayDraft.trim() !== savedRelay;
+function SettingsPage({ environment, prefs, savingPreference, updatePreference, openDownload, installingComponents, openingDownload, cancelWaiting, checkingComponents, checkComponents, mesh, changeEngine, busy }) {
+
   return <><PageHeader title="设置" subtitle="连接方式与运行偏好" icon={Settings20Regular} onRefresh={checkComponents} spinning={checkingComponents} /><div className="settings-layout">
     <section><h2>运行偏好</h2><Preference label="自动刷新设备" text="定时更新本机和远程 USB 状态" checked={prefs.autoRefresh} change={value => updatePreference("autoRefresh", value)} /><Preference label="开机启动 USBLink" text={savingPreference ? "正在保存 Windows 启动设置…" : "登录 Windows 后自动打开管理界面"} checked={prefs.autoStart} disabled={savingPreference} change={value => updatePreference("autoStart", value)} /></section>
-    <section><h2>网络</h2><form className="relay-setting" onSubmit={event => { event.preventDefault(); saveRelay(); }}><p><strong>EasyTier 中继节点</strong><span>直连失败时使用；配对码会把这个地址带给加入网络的手机或电脑。</span></p><div><input aria-label="EasyTier 中继节点" aria-invalid={!!relayProblem} aria-describedby="relay-feedback" autoComplete="off" spellCheck={false} disabled={!!busy} value={relayDraft} onChange={event => setRelayDraft(event.target.value)} /><button type="submit" className="secondary-button" disabled={!!busy || !dirty}>{busy === "mesh-relay" ? "正在保存…" : "保存"}</button></div>
-    <div className="field-feedback"><span id="relay-feedback" className={relayProblem ? "field-error" : "field-hint"} role={relayProblem ? "alert" : undefined}>{relayProblem || (busy === "mesh-relay" ? "正在应用中继地址，请稍候" : dirty ? "有未保存的修改，按 Enter 保存" : "当前地址已保存")}</span>{dirty && <button type="button" className="text-action" disabled={!!busy} onClick={() => setRelayDraft(savedRelay)}>撤销修改</button>}</div></form></section>
-    <section><h2>组件状态</h2><p className="component-help">EasyTier 已内置；USB 驱动安装完成后会自动刷新。</p>
+    <section><h2>互联网组网核心</h2>
+      <NetworkEngine mesh={mesh} disabled={!!busy} change={changeEngine} />
+    </section>
+
+    <section><h2>组件状态</h2><p className="component-help">VNT 和 EasyTier 均已内置。USB 驱动安装完成后会自动刷新。</p>
+      <Dependency name="VNT" ready info="已内置 2.0.13" opening={openingDownload === "vnt"} disabled={!!openingDownload} open={() => openDownload("vnt")} />
       <Dependency name="EasyTier" ready info={`已内置 ${environment.easytierVersion}`} opening={openingDownload === "easytier"} disabled={!!openingDownload} open={() => openDownload("easytier")} />
       <Dependency name="usbipd-win" ready={environment.usbipdInstalled} pending={installingComponents.includes("usbipd")} info={environment.usbipdVersion || "共享服务"} opening={openingDownload === "usbipd"} disabled={!!openingDownload} open={() => openDownload("usbipd")} cancelWaiting={() => cancelWaiting("usbipd")} />
       <Dependency name="usbip-win2" ready={environment.usbipInstalled && environment.usbipSafe} warning={environment.usbipInstalled && !environment.usbipSafe} pending={installingComponents.includes("usbip")} info={environment.usbipProblem || environment.usbipVersion || "远程驱动"} opening={openingDownload === "usbip"} disabled={!!openingDownload} open={() => openDownload("usbip")} cancelWaiting={() => cancelWaiting("usbip")} />
-    </section><section><h2>安全</h2><div className="security-note"><ShieldCheckmark20Filled /><p><strong>USB 数据通过 EasyTier 加密传输</strong><span>无需账号；配对信息由 Windows DPAPI 加密保存。社区节点只负责发现或转发，不能读取 USB 内容。</span></p></div></section>
+    </section><section><h2>安全</h2><div className="security-note"><ShieldCheckmark20Filled /><p><strong>USB 数据全程加密传输</strong><span>局域网直连使用双向 TLS，异地使用所选组网核心。USBLink 配对信息由 Windows DPAPI 加密保存。</span></p></div></section>
   </div></>;
 }
 function Preference({ label, text, checked, change, disabled = false }) { return <div className="preference"><p><strong>{label}</strong><span>{text}</span></p><button className={`toggle ${checked ? "on" : ""}`} role="switch" aria-label={label} disabled={disabled} aria-checked={checked} aria-busy={disabled} onClick={() => change(!checked)}><i /></button></div>; }

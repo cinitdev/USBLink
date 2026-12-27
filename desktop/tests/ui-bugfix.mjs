@@ -1,10 +1,11 @@
+import { desktopOrigin, mockWebView } from './webview-fixture.mjs';
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdir } from "node:fs/promises";
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "msedge", headless: true });
-const url = process.env.USBLINK_TEST_URL || "http://127.0.0.1:5173";
+const url = desktopOrigin;
 await mkdir("artifacts/test-results/ui-audit", { recursive: true });
 
 async function fixture(options = {}) {
@@ -13,8 +14,9 @@ async function fixture(options = {}) {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("dialog", dialog => dialog.accept());
+  await mockWebView(page);
   await page.addInitScript((options) => {
-    const relay = "tcp://183.230.36.171:11010";
+    const relay = "";
     localStorage.setItem("usblink.autoStart", "false");
     if (options.corrupt) {
       localStorage.setItem("usblink.autoRefresh", "{broken");
@@ -23,17 +25,21 @@ async function fixture(options = {}) {
     }
     if (options.denyWrites) Storage.prototype.setItem = () => { throw new Error("QuotaExceededError"); };
     const phone = { busId: "3-2", vidPid: "18d1:4ee7", name: "Redmi K40", detail: "Android 设备", friendlyName: true, shared: false, attached: false };
-    const peer = { name: "OFFICE-PC", ip: "10.126.126.2", online: true, latency: "5", tunnel: "udp" };
+    const peer = { name: "OFFICE-PC", ip: "127.126.126.2", peerId: "office", os: "windows", online: true, usbReady: true, usbKind: "usbip", path: "internet", latency: "-", tunnel: "VNT" };
     const configured = !options.unpaired;
     const state = window.bugTest = {
       calls: {}, devices: [phone, { ...phone, busId: "3-3", name: "测试串口", shared: true }], attached: [],
-      mesh: { configured, running: configured, localIp: configured ? "10.126.126.1" : null, networkName: configured ? "test-network" : null, relay, peerCount: configured ? 1 : 0, peers: configured ? [peer] : [], needsRepair: false, problem: null },
+      mesh: { engine: "vnt", backend: configured ? "Running" : "", configured, running: configured,
+        localIp: configured ? "127.126.126.1" : null, address: configured ? "10.126.126.1" : "",
+        peersKnown: true, relayConnected: configured, lan: { scanning: configured, connected: 0 },
+        networkName: configured ? "test-network" : null, relay, peerCount: configured ? 1 : 0,
+        peers: configured ? [peer] : [], needsRepair: false, problem: null },
       environment: { computerName: "TEST-PC", usbipdInstalled: true, usbipInstalled: true, usbipSafe: true, easytierVersion: "2.6.4", usbipVersion: "0.9.8.0" },
-      failRelay: false, failAutoStart: true, deferMesh: false, deferLocal: false, holdShare: false,
+      failEngine: false, failAutoStart: true, deferMesh: false, deferLocal: false, holdShare: false,
       failMesh: false, failLocal: false,
     };
     navigator.clipboard.writeText = async value => { state.clipboard = value; };
-    window.__TAURI_INTERNALS__ = {
+    window.mockDesktop = {
       async invoke(command, args = {}) {
         state.calls[command] = (state.calls[command] || 0) + 1;
         switch (command) {
@@ -44,7 +50,7 @@ async function fixture(options = {}) {
           case "get_mesh_status": {
             if (state.failMesh) throw "模拟网络状态查询失败";
             const snapshot = structuredClone(state.mesh);
-            if (args.includeCode) snapshot.pairingCode = "test-pairing-code-" + snapshot.relay;
+            if (args.includeCode) snapshot.pairingCode = "test-pairing-code-" + snapshot.networkName;
             if (state.deferMesh && !args.includeCode) {
               state.deferMesh = false;
               return new Promise(resolve => { state.finishMesh = () => resolve(snapshot); });
@@ -76,19 +82,20 @@ async function fixture(options = {}) {
           case "repair_usb_sharing": return;
           case "join_mesh":
             if (state.holdJoin) await new Promise((resolve, reject) => { state.finishJoin = success => success ? resolve() : reject("配对码无效，请检查是否复制完整"); });
-            state.mesh = { ...state.mesh, configured: true, running: true, networkName: "test-network", localIp: "10.126.126.1", peers: [peer], peerCount: 1 };
+            state.mesh = { ...state.mesh, configured: true, running: true, backend: "Running", relayConnected: true, networkName: "test-network", localIp: "127.126.126.1", address: "10.126.126.1", peers: [peer], peerCount: 1 };
             return structuredClone(state.mesh);
           case "create_mesh":
-            state.createRelay = args.relay;
-            state.mesh = { ...state.mesh, relay: args.relay, configured: true, running: true, networkName: "created-network", localIp: "10.126.126.1", peers: [], peerCount: 0 };
+            state.createEngine = state.mesh.engine;
+            state.mesh = { ...state.mesh, backend: "Running", relayConnected: true, configured: true, running: true, networkName: "created-network", localIp: "127.126.126.1", address: "10.126.126.1", peers: [], peerCount: 0 };
             return structuredClone(state.mesh);
           case "open_dependency_download":
             if (state.holdDownload) await new Promise((resolve, reject) => { state.finishDownload = success => success ? resolve() : reject("无法打开安装页面，请稍后重试"); });
             return;
-          case "change_mesh_relay":
-            if (state.holdRelay) await new Promise(resolve => { state.finishRelay = resolve; });
-            if (state.failRelay) throw "已取消管理员授权";
-            state.mesh.relay = args.relay;
+          case "set_network_engine":
+            if (!["vnt", "easytier"].includes(args.engine)) throw "组网核心无效";
+            if (state.holdEngine) await new Promise(resolve => { state.finishEngine = resolve; });
+            if (state.failEngine) throw "请先停止本机 USB 共享并断开已挂载设备，再切换组网核心";
+            state.mesh.engine = args.engine;
             return structuredClone(state.mesh);
           case "set_auto_start":
             if (state.holdAutoStart) await new Promise(resolve => { state.finishAutoStart = resolve; });
@@ -124,7 +131,7 @@ async function fixture(options = {}) {
     };
   }, options);
   await page.goto(url);
-  await page.getByRole("button", { name: options.unpaired ? "创建连接" : "共享所选设备", exact: true }).waitFor();
+  await page.getByRole("button", { name: options.unpaired ? "创建网络" : "共享所选设备", exact: true }).waitFor();
   await page.waitForFunction(() => window.bugTest.calls.get_environment_status > 0);
   return { page, context, errors };
 }
@@ -175,13 +182,13 @@ try {
   await check("remote row connects once and disconnects only its confirmed mount", {}, async page => {
     await page.evaluate(() => {
       const state = window.bugTest;
-      state.attached = [{ ...state.devices[1], host: "10.126.126.7", port: 9 }];
+      state.attached = [{ ...state.devices[1], host: "127.126.126.7", port: 9 }];
       state.holdAttach = true; state.holdDetach = true;
       window.dispatchEvent(new Event("focus"));
     });
     await page.getByRole("button", { name: "连接", exact: true }).click();
-    const remote = page.getByRole("region", { name: "远程可用设备", exact: true });
-    const row = remote.locator(".device-row").filter({ hasText: "Redmi K40" });
+    const remote = page.getByRole("region", { name: "共享的 USB 设备", exact: true });
+    const row = remote.locator(".cx-usb-row").filter({ hasText: "Redmi K40" });
     await row.getByRole("button", { name: "连接 Redmi K40", exact: true }).click();
     await page.waitForFunction(() => !!window.bugTest.finishAttach);
     assert.equal(await row.getByRole("button").last().isDisabled(), true);
@@ -190,19 +197,20 @@ try {
     await page.evaluate(() => window.bugTest.finishAttach());
     await row.getByText("已连接", { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.bugTest.calls.attach_devices), 1);
-    assert.deepEqual(await page.evaluate(() => window.bugTest.attachArgs), { host: "10.126.126.2", busIds: ["3-2"], expectedVidPids: { "3-2": "18d1:4ee7" } });
+    assert.deepEqual(await page.evaluate(() => window.bugTest.attachArgs), { host: "127.126.126.2", busIds: ["3-2"], expectedVidPids: { "3-2": "18d1:4ee7" } });
     await row.getByRole("button", { name: "断开 Redmi K40", exact: true }).click();
     await page.waitForFunction(() => !!window.bugTest.finishDetach);
     assert.equal(await row.getByRole("button").last().isDisabled(), true);
     await page.evaluate(() => window.bugTest.finishDetach());
     await row.getByRole("button", { name: "连接 Redmi K40", exact: true }).waitFor();
-    assert.deepEqual(await page.evaluate(() => window.bugTest.detachTarget), { host: "10.126.126.2", busId: "3-2", vidPid: "18d1:4ee7", port: 3 });
+    assert.deepEqual(await page.evaluate(() => window.bugTest.detachTarget), { host: "127.126.126.2", busId: "3-2", vidPid: "18d1:4ee7", port: 3 });
     assert.equal(await page.evaluate(() => window.bugTest.calls.detach_all_devices || 0), 0);
     assert.deepEqual(await page.evaluate(() => window.bugTest.attached.map(device => device.port)), [9]);
   });
 
   await check("peer picker supports keyboard, outside dismissal, and page changes", {}, async page => {
-    await page.evaluate(() => { window.bugTest.mesh.peers.push({ name: "LAPTOP", ip: "10.126.126.3", online: true }); window.dispatchEvent(new Event("focus")); });
+    await page.evaluate(() => { window.bugTest.mesh.peers.push({ ...window.bugTest.mesh.peers[0], name: "LAPTOP", ip: "127.126.126.3", peerId: "laptop" }); window.dispatchEvent(new Event("focus")); });
+    await page.waitForFunction(() => window.bugTest.calls.get_mesh_status > 1);
     const picker = page.locator(".peer-picker");
     await picker.press("ArrowDown");
     await page.getByRole("option", { name: /LAPTOP/ }).waitFor();
@@ -244,28 +252,30 @@ try {
     await page.evaluate(() => { window.bugTest.holdJoin = false; });
     await input.fill("corrected-demo-code");
     await input.press("Enter");
-    await page.getByRole("button", { name: "离开连接", exact: true }).waitFor();
+    await page.getByRole("button", { name: "管理网络", exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.bugTest.calls.join_mesh), 2);
   });
 
-  await check("relay form prevents stale edits during save and offers undo and Enter submission", {}, async page => {
+  await check("engine choice prevents stale edits during save and offers cancel and Enter submission", {}, async page => {
     await page.getByRole("button", { name: "设置", exact: true }).click();
-    const input = page.getByRole("textbox", { name: "EasyTier 中继节点" });
-    const save = page.getByRole("button", { name: "保存", exact: true });
-    assert.equal(await save.isDisabled(), true);
-    await input.fill("tcp://example.com:11010");
-    await page.getByRole("button", { name: "撤销修改", exact: true }).click();
-    assert.equal(await input.inputValue(), "tcp://183.230.36.171:11010");
-    await page.evaluate(() => { window.bugTest.holdRelay = true; });
-    await input.fill("tcp://example.com:11010");
-    await input.press("Enter");
-    await page.waitForFunction(() => !!window.bugTest.finishRelay);
+    const input = page.getByRole("button", { name: /^EasyTier/ });
+    const save = page.getByRole("button", { name: "确认切换", exact: true });
+    assert.equal(await save.count(), 0);
+    await input.click();
+    await page.getByRole("button", { name: "取消", exact: true }).click();
+    assert.equal(await page.getByRole("button", { name: /^VNT/ }).getAttribute("aria-pressed"), "true");
+    assert.equal(await save.count(), 0);
+    await page.evaluate(() => { window.bugTest.holdEngine = true; });
+    await input.click();
+    await save.press("Enter");
+    await page.waitForFunction(() => !!window.bugTest.finishEngine);
     assert.equal(await input.isDisabled(), true);
-    assert.equal(await page.getByRole("button", { name: "正在保存…", exact: true }).isDisabled(), true);
+    assert.equal(await save.isDisabled(), true);
     assert.equal(await page.evaluate(() => localStorage.getItem("usblink.relay")), null);
-    await page.evaluate(() => window.bugTest.finishRelay());
-    await page.getByText("当前地址已保存", { exact: true }).waitFor();
-    assert.equal(await page.evaluate(() => window.bugTest.calls.change_mesh_relay), 1);
+    await page.evaluate(() => window.bugTest.finishEngine());
+    await page.getByText("已切换到 EasyTier，配对码已保留", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.bugTest.calls.set_network_engine), 1);
+    assert.equal(await input.getAttribute("aria-pressed"), "true");
     assert.equal(await input.isEnabled(), true);
   });
 
@@ -310,10 +320,11 @@ try {
 
   await check("leave confirmation defaults to cancel, Escape restores focus, pairing code can be hidden", {}, async page => {
     await page.getByRole("button", { name: "连接", exact: true }).click();
+    await page.getByRole("button", { name: "管理网络", exact: true }).click();
     await page.getByRole("button", { name: "复制配对码", exact: true }).click();
-    await page.getByRole("button", { name: "隐藏配对码", exact: true }).click();
+    await page.getByRole("button", { name: "隐藏", exact: true }).click();
     assert.equal(await page.getByRole("textbox", { name: "当前配对码", exact: true }).count(), 0);
-    const leave = page.getByRole("button", { name: "离开连接", exact: true });
+    const leave = page.getByRole("button", { name: "退出网络", exact: true });
     await leave.click();
     const cancel = page.getByRole("button", { name: "取消", exact: true });
     assert.equal(await cancel.evaluate(element => element === document.activeElement), true);
@@ -323,8 +334,8 @@ try {
     assert.equal(await page.evaluate(() => window.bugTest.calls.leave_mesh || 0), 0);
     await leave.click();
     await page.screenshot({ path: "artifacts/test-results/ui-audit/07-leave-confirmation.png" });
-    await page.getByRole("button", { name: "确认离开", exact: true }).click();
-    await page.getByRole("button", { name: "创建连接", exact: true }).waitFor();
+    await page.getByRole("button", { name: "确认退出网络", exact: true }).click();
+    await page.getByRole("button", { name: "创建网络", exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.bugTest.calls.leave_mesh), 1);
   });
 
@@ -340,14 +351,16 @@ try {
     }
     await page.evaluate(() => {
       const s = window.bugTest;
-      s.attached = Array.from({ length: 6 }, (_, i) => ({ ...s.devices[0], name: "已挂载手机 " + (i + 1), host: "10.126.126.2", port: i + 1 }));
+      s.attached = Array.from({ length: 6 }, (_, i) => ({ ...s.devices[0], name: "已挂载手机 " + (i + 1), host: "127.126.126.2", busId: "3-" + (i + 1), port: i + 1 }));
       window.dispatchEvent(new Event("focus"));
     });
     await page.getByRole("button", { name: "连接", exact: true }).click();
-    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await page.getByRole("button", { name: "刷新连接状态", exact: true }).click();
+    await page.getByRole("tab", { name: /^已连接/ }).click();
     await page.getByRole("region", { name: "已连接到本机的 USB" }).getByText("已挂载手机 6", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "离开连接", exact: true }).click();
-    await page.getByRole("button", { name: "确认离开", exact: true }).click();
+    await page.getByRole("button", { name: "管理网络", exact: true }).click();
+    await page.getByRole("button", { name: "退出网络", exact: true }).click();
+    await page.getByRole("button", { name: "确认退出网络", exact: true }).click();
     const code = page.getByRole("textbox", { name: "配对码", exact: true });
     await code.click(); // Must scroll into view below all six mounts.
     await code.fill("demo-code");
@@ -399,17 +412,19 @@ try {
     await page.waitForFunction(() => !!window.bugTest.finishMeshCheck);
     assert.equal(await page.getByRole("checkbox", { name: "选择 Redmi K40" }).isDisabled(), true);
     await page.getByRole("button", { name: "连接", exact: true }).click();
-    assert.equal(await page.getByRole("button", { name: "离开连接", exact: true }).isDisabled(), true);
+    await page.getByRole("button", { name: "管理网络", exact: true }).click();
+    assert.equal(await page.getByRole("button", { name: "退出网络", exact: true }).isDisabled(), true);
     await page.evaluate(() => window.bugTest.finishMeshCheck(false));
-    await page.locator(".mesh-summary").getByText(/EasyTier 服务配置检查失败/).waitFor();
+    await page.locator(".cx-notice").filter({ hasText: /网络服务配置检查失败/ }).waitFor();
     const meshReads = await page.evaluate(() => window.bugTest.calls.get_mesh_status);
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await page.waitForFunction(reads => window.bugTest.calls.get_mesh_status > reads + 1, meshReads);
     assert.equal(await page.evaluate(() => window.bugTest.calls.ensure_mesh_service_current), 1);
     assert.equal(await page.evaluate(() => window.bugTest.calls.ensure_usb_sharing_ready || 0), 0);
-    assert.equal(await page.getByRole("button", { name: "连接所选设备", exact: true }).isDisabled(), true);
-    await page.getByRole("button", { name: "修复连接", exact: true }).click();
-    await page.locator(".mesh-summary").getByText("对方 USBLink 在线", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "连接所选设备", exact: true, disabled: false }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "连接 Redmi K40", exact: true, disabled: false }).count(), 0);
+    await page.getByRole("button", { name: "修复网络", exact: true }).click();
+    await page.getByRole("region", { name: "同一网络的设备" }).getByText("在线", { exact: true }).waitFor();
     await page.waitForFunction(() => window.bugTest.calls.ensure_usb_sharing_ready === 1);
     assert.equal(await page.evaluate(() => window.bugTest.calls.ensure_mesh_service_current), 2, "explicit repair checks the application's session access rule again");
   });
@@ -449,27 +464,33 @@ try {
     await page.getByRole("button", { name: "连接", exact: true }).click();
     await page.getByRole("checkbox", { name: "选择 Redmi K40" }).click();
     await page.evaluate(() => {
-      window.bugTest.attached = [{ ...window.bugTest.devices[1], host: "10.126.126.2", port: 1 }];
+      window.bugTest.attached = [{ ...window.bugTest.devices[1], host: "127.126.126.2", port: 1 }];
       window.bugTest.failMesh = true;
     });
-    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await page.getByRole("button", { name: "刷新连接状态", exact: true }).click();
+    const remembered = page.getByRole("button", { name: /查看 OFFICE-PC/ });
+    await remembered.getByText("离线", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "连接所选设备", exact: true }).count(), 0);
+    await page.getByRole("tab", { name: /^已连接/ }).click();
     const imported = page.getByRole("region", { name: "已连接到本机的 USB" });
     await imported.getByText("对方状态待确认", { exact: true }).waitFor();
-    await page.locator(".peer-picker").getByText("OFFICE-PC", { exact: true }).waitFor();
+    await imported.getByText(/来自 OFFICE-PC/).waitFor();
     await imported.getByText("测试串口", { exact: true }).waitFor();
-    assert.equal(await page.getByRole("button", { name: "连接所选设备", exact: true }).isDisabled(), true);
+    assert.equal(await imported.getByRole("button", { name: /断开 测试串口/ }).isEnabled(), true);
     assert.equal(await page.evaluate(() => window.bugTest.calls.attach_devices || 0), 0);
     await page.evaluate(() => { window.bugTest.failMesh = false; window.dispatchEvent(new Event("focus")); });
     await imported.getByText("已连接", { exact: true }).waitFor();
-    assert.equal(await page.getByRole("checkbox", { name: "选择 Redmi K40" }).isChecked(), false);
     assert.equal(await imported.getByText("已连接", { exact: true }).count(), 1);
+    await page.getByRole("tab", { name: /^网络设备/ }).click();
+    assert.equal(await page.getByRole("checkbox", { name: "选择 Redmi K40" }).isChecked(), false);
   });
 
   await check("leaving and joining the same network resets automatic service and access checks", {}, async page => {
     await page.waitForFunction(() => window.bugTest.calls.ensure_usb_sharing_ready === 1);
     await page.getByRole("button", { name: "连接", exact: true }).click();
-    await page.getByRole("button", { name: "离开连接", exact: true }).click();
-    await page.getByRole("button", { name: "确认离开", exact: true }).click();
+    await page.getByRole("button", { name: "管理网络", exact: true }).click();
+    await page.getByRole("button", { name: "退出网络", exact: true }).click();
+    await page.getByRole("button", { name: "确认退出网络", exact: true }).click();
     await page.getByRole("textbox", { name: "配对码", exact: true }).fill("test-code");
     await page.getByRole("button", { name: "加入连接", exact: true }).click();
     await page.waitForFunction(() => window.bugTest.calls.ensure_usb_sharing_ready === 2);
@@ -491,42 +512,52 @@ try {
     assert.equal(await page.getByText(/远程设备列表暂时无法更新/).count(), 0);
   });
 
-  await check("relay draft survives status refresh; invalid or cancelled save is not persisted", {}, async page => {
+  await check("engine draft survives status refresh; cancelled or blocked changes are not persisted", {}, async page => {
     await page.getByRole("button", { name: "设置", exact: true }).click();
-    const input = page.getByRole("textbox", { name: "EasyTier 中继节点" });
-    await input.fill("tcp://example.com:11010");
-    await page.evaluate(() => { window.bugTest.mesh.localIp = "10.126.126.9"; window.dispatchEvent(new Event("focus")); });
-    await page.getByText("10.126.126.9", { exact: true }).waitFor();
-    assert.equal(await input.inputValue(), "tcp://example.com:11010");
-    await input.fill("tcp://example.com:99999");
-    await page.getByRole("button", { name: "保存", exact: true }).click();
-    await page.getByText(/中继地址格式无效/).waitFor();
-    assert.equal(await page.evaluate(() => window.bugTest.calls.change_mesh_relay || 0), 0);
-    await input.fill("tcp://example.com:11010");
-    await page.evaluate(() => { window.bugTest.failRelay = true; });
-    await page.getByRole("button", { name: "保存", exact: true }).click();
-    await page.getByText("已取消管理员授权", { exact: true }).waitFor();
+    const input = page.getByRole("button", { name: /^EasyTier/ });
+    await input.click();
+    const before = await page.evaluate(() => {
+      const reads = window.bugTest.calls.get_mesh_status;
+      window.bugTest.mesh.address = "10.126.126.9";
+      window.dispatchEvent(new Event("focus"));
+      return reads;
+    });
+    await page.waitForFunction(reads => window.bugTest.calls.get_mesh_status > reads, before);
+    await page.getByText(/切换到 EasyTier 后/).waitFor();
+    assert.equal(await input.getAttribute("aria-pressed"), "false");
+    await page.getByRole("button", { name: "取消", exact: true }).click();
+    assert.equal(await page.evaluate(() => window.bugTest.calls.set_network_engine || 0), 0);
+    assert.equal(await page.locator(".engine-item").count(), 2);
+    await input.click();
+    await page.evaluate(() => { window.bugTest.failEngine = true; });
+    await page.getByRole("button", { name: "确认切换", exact: true }).click();
+    await page.getByText("请先停止本机 USB 共享并断开已挂载设备，再切换组网核心", { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => localStorage.getItem("usblink.relay")), null);
-    assert.equal(await input.inputValue(), "tcp://example.com:11010");
+    assert.equal(await input.getAttribute("aria-pressed"), "false");
+    assert.equal(await page.evaluate(() => window.bugTest.mesh.engine), "vnt");
+    assert.equal(await page.getByRole("button", { name: "确认切换", exact: true }).isEnabled(), true);
   });
 
-  await check("relay changes invalidate the old pairing code", {}, async page => {
+  await check("engine changes hide the previous reveal and retain the exact pairing code", {}, async page => {
     await page.getByRole("button", { name: "连接", exact: true }).click();
+    await page.getByRole("button", { name: "管理网络", exact: true }).click();
     await page.getByRole("button", { name: "复制配对码", exact: true }).click();
     await page.getByRole("textbox", { name: "当前配对码" }).waitFor();
     const old = await page.getByRole("textbox", { name: "当前配对码" }).inputValue();
     await page.getByRole("button", { name: "设置", exact: true }).click();
-    await page.getByRole("textbox", { name: "EasyTier 中继节点" }).fill(" tcp://example.com:11010 ");
-    await page.getByRole("button", { name: "保存", exact: true }).click();
-    await page.getByText("中继地址已更新", { exact: true }).waitFor();
+    await page.getByRole("button", { name: /^EasyTier/ }).click();
+    await page.getByRole("button", { name: "确认切换", exact: true }).click();
+    await page.getByText("已切换到 EasyTier，配对码已保留", { exact: true }).waitFor();
     await page.getByRole("button", { name: "连接", exact: true }).click();
     assert.equal(await page.getByRole("textbox", { name: "当前配对码" }).count(), 0);
+    await page.getByRole("button", { name: "添加设备", exact: true }).click();
     await page.getByRole("button", { name: "复制配对码", exact: true }).click();
     await page.getByRole("textbox", { name: "当前配对码" }).waitFor();
     const current = await page.getByRole("textbox", { name: "当前配对码" }).inputValue();
-    assert.notEqual(current, old);
-    assert.ok(current.endsWith("tcp://example.com:11010"));
-    assert.equal(await page.evaluate(() => localStorage.getItem("usblink.relay")), "tcp://example.com:11010");
+    assert.equal(current, old);
+    assert.equal(await page.evaluate(() => window.bugTest.clipboard), old);
+    assert.equal(await page.evaluate(() => window.bugTest.mesh.engine), "easytier");
+    assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes(window.bugTest.clipboard)), false);
   });
 
   await check("failed auto-start does not alter persisted preferences", {}, async page => {
@@ -545,14 +576,15 @@ try {
 
   await check("late mesh response cannot undo leaving the network", {}, async page => {
     await page.getByRole("button", { name: "连接", exact: true }).click();
+    await page.getByRole("button", { name: "管理网络", exact: true }).click();
     await page.evaluate(() => { window.bugTest.deferMesh = true; window.dispatchEvent(new Event("focus")); });
     await page.waitForFunction(() => !!window.bugTest.finishMesh);
-    await page.getByRole("button", { name: "离开连接", exact: true }).click();
-    await page.getByRole("button", { name: "确认离开", exact: true }).click();
-    await page.getByRole("button", { name: "创建连接", exact: true }).waitFor();
+    await page.getByRole("button", { name: "退出网络", exact: true }).click();
+    await page.getByRole("button", { name: "确认退出网络", exact: true }).click();
+    await page.getByRole("button", { name: "创建网络", exact: true }).waitFor();
     await page.evaluate(async () => { window.bugTest.finishMesh(); await new Promise(resolve => setTimeout(resolve, 100)); });
-    assert.equal(await page.getByRole("button", { name: "创建连接", exact: true }).count(), 1);
-    assert.equal(await page.getByRole("button", { name: "离开连接", exact: true }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "创建网络", exact: true }).count(), 1);
+    assert.equal(await page.getByRole("button", { name: "退出网络", exact: true }).count(), 0);
   });
 
   await check("refresh cannot unlock a pending share; partial failure and late polls show actual state", {}, async page => {
@@ -579,7 +611,7 @@ try {
       await page.evaluate(name => {
         window.bugTest.remoteDevices = [{ ...window.bugTest.devices[0], name }];
       }, name);
-      await page.getByRole("button", { name: "刷新", exact: true }).click();
+      await page.getByRole("button", { name: "刷新连接状态", exact: true }).click();
       await page.getByRole("checkbox", { name: "选择 " + name, exact: true }).waitFor();
       assert.equal(await page.getByRole("checkbox", { name: "选择 Redmi K40", exact: true }).count(), 0);
     }
@@ -588,27 +620,29 @@ try {
 
   await check("driver safety change marks retained mounts unconfirmed", {}, async page => {
     await page.getByRole("button", { name: "连接", exact: true }).click();
-    await page.evaluate(() => { window.bugTest.attached = [{ ...window.bugTest.devices[0], host: "10.126.126.2", port: 1 }]; window.dispatchEvent(new Event("focus")); });
+    await page.evaluate(() => { window.bugTest.attached = [{ ...window.bugTest.devices[0], host: "127.126.126.2", port: 1 }]; window.dispatchEvent(new Event("focus")); });
+    await page.getByRole("tab", { name: /^已连接/ }).click();
     const imported = page.getByRole("region", { name: "已连接到本机的 USB" });
     await imported.getByText("已连接", { exact: true }).waitFor();
     await page.evaluate(() => { window.bugTest.environment.usbipSafe = false; window.dispatchEvent(new Event("focus")); });
-    await imported.getByRole("heading", { name: /USB 连接状态待确认/ }).waitFor();
+    await imported.getByRole("status").filter({hasText: /USB\/IP 组件尚未通过检查，连接状态待确认/}).waitFor();
+    await imported.getByText("状态待确认", { exact: true }).waitFor();
     assert.equal(await imported.getByText("Redmi K40", { exact: true }).count(), 1);
   });
 
-  await check("unpaired relay preference survives focus polling", { unpaired: true }, async page => {
+  await check("unpaired engine preference survives focus polling", { unpaired: true }, async page => {
     await page.getByRole("button", { name: "设置", exact: true }).click();
-    const input = page.getByRole("textbox", { name: "EasyTier 中继节点" });
-    await input.fill("tcp://example.com:11010");
-    await page.getByRole("button", { name: "保存", exact: true }).click();
-    await page.getByText("默认中继地址已保存", { exact: true }).waitFor();
+    const input = page.getByRole("button", { name: /^EasyTier/ });
+    await input.click();
+    await page.getByRole("button", { name: "确认切换", exact: true }).click();
+    await page.getByText("已切换到 EasyTier，配对码已保留", { exact: true }).waitFor();
     await page.evaluate(async () => { window.dispatchEvent(new Event("focus")); await new Promise(resolve => setTimeout(resolve, 100)); });
-    assert.equal(await input.inputValue(), "tcp://example.com:11010");
-    await input.fill("tcp://unsaved.example.com:11010");
+    assert.equal(await input.getAttribute("aria-pressed"), "true");
+    await page.getByRole("button", { name: /^VNT/ }).click();
     await page.getByRole("button", { name: "连接", exact: true }).click();
-    await page.getByRole("button", { name: "创建连接", exact: true }).click();
-    await page.getByRole("button", { name: "离开连接", exact: true }).waitFor();
-    assert.equal(await page.evaluate(() => window.bugTest.createRelay), "tcp://example.com:11010", "Only saved relay settings are applied");
+    await page.getByRole("button", { name: "创建网络", exact: true }).click();
+    await page.getByRole("button", { name: "管理网络", exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.bugTest.createEngine), "easytier", "Only the confirmed choice is applied");
   });
 } finally {
   await browser.close();

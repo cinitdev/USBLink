@@ -4,6 +4,8 @@ node_modules/
 dist/
 /release/
 /artifacts/
+/network/build/
+/desktop/native/build/
 # Local development reports are not published documentation.
 /docs/archive/
 /docs/desktop/
@@ -11,8 +13,6 @@ dist/
 /docs/releases/
 /docs/reorganization-*.md
 /mobile/webui/DESIGN.md
-/desktop/src-tauri/target/
-/desktop/src-tauri/gen/
 
 # Local tools and editor settings
 .idea/

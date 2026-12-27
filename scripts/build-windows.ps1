@@ -142,24 +142,15 @@ if ($MyInvocation.InvocationName -eq '.') { return }
 try {
     $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
     if ($env:OS -ne 'Windows_NT') { throw 'This installer build requires Windows.' }
-    if ($env:CARGO_TARGET_DIR -or $env:CARGO_BUILD_TARGET) {
-        throw 'This delivery entry uses the standard Windows x64 target directory; unset CARGO_TARGET_DIR/CARGO_BUILD_TARGET for this command.'
-    }
     $package = Get-Content -LiteralPath (Join-Path $projectRoot 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    $config = Get-Content -LiteralPath (Join-Path $projectRoot 'desktop/src-tauri/tauri.conf.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($package.version -notmatch '^\d+\.\d+\.\d+$' -or $package.version -ne $config.version) {
-        throw 'Package and Tauri release versions must match.'
-    }
+    if ($package.version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid project version.' }
     $buildStarted = $null
     if (-not $PackageOnly -and -not $CheckOnly) {
         $buildStarted = [DateTime]::UtcNow
-        Push-Location (Join-Path $projectRoot 'desktop')
-        try {
-            & node (Join-Path $projectRoot 'node_modules/@tauri-apps/cli/tauri.js') build --bundles nsis
-            if ($LASTEXITCODE -ne 0) { throw "Tauri build failed with exit code $LASTEXITCODE; installer delivery was not run." }
-        } finally { Pop-Location }
+        & "$PSScriptRoot/build-native.ps1"
+        if ($LASTEXITCODE -ne 0) { throw "Native build failed with exit code $LASTEXITCODE." }
     }
-    $source = Join-Path $projectRoot "desktop/src-tauri/target/release/bundle/nsis/USBLink_$($package.version)_x64-setup.exe"
+    $source = Join-Path $projectRoot "desktop/native/build/release/bundle/nsis/USBLink_$($package.version)_x64-setup.exe"
     $destination = Join-Path $projectRoot "release/USBLink-$($package.version)-x64-Setup.exe"
     if ($buildStarted -and (Get-Item -LiteralPath $source).LastWriteTimeUtc -lt $buildStarted.AddSeconds(-2)) {
         throw 'The build did not produce a fresh installer at the expected path; refusing to deliver an older file.'

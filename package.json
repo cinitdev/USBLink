@@ -1,6 +1,6 @@
 {
   "name": "usblink",
-  "version": "0.3.29",
+  "version": "0.4.6",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,9 +8,11 @@
     "build": "vite build --config desktop/vite.config.mjs",
     "test": "node --test desktop/tests/unit/*.test.mjs",
     "preview": "vite preview --config desktop/vite.config.mjs --host 127.0.0.1",
-    "tauri": "cd desktop && tauri",
-    "tauri:dev": "cd desktop && tauri dev",
-    "tauri:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1",
+    "desktop:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-native.ps1 -Launch",
+    "desktop:test": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-native.ps1 -Tests",
+    "desktop:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1",
+    "tauri:build": "npm run desktop:build",
+    "tauri:dev": "npm run desktop:dev",
     "installer:package": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -PackageOnly",
     "installer:check": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -CheckOnly",
     "test:installer-artifacts": "powershell -NoProfile -ExecutionPolicy Bypass -File desktop/tests/installer-artifacts.ps1",
@@ -22,13 +24,9 @@
   },
   "dependencies": {
     "@fluentui/react-icons": "^2.0.306",
-    "@tauri-apps/api": "^2.8.0",
     "@vitejs/plugin-react": "5.0.4",
     "vite": "6.4.2",
     "react": "19.2.0",
     "react-dom": "19.2.0"
-  },
-  "devDependencies": {
-    "@tauri-apps/cli": "^2.8.4"
   }
 }
